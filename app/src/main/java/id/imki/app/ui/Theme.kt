@@ -1,7 +1,10 @@
 package id.imki.app.ui
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -15,6 +18,7 @@ import id.imki.app.FaceView
 import id.imki.app.Imki
 
 val ImkiPurple = Color(0xFF7B5CFF)
+val ImkiPurpleLight = Color(0xFFA996FF)
 val ImkiPink = Color(0xFFC04BFF)
 val ImkiCyan = Color(0xFF2FD3FF)
 val ImkiBg = Color(0xFF0B0B1A)
@@ -25,7 +29,14 @@ val ImkiGradient = Brush.linearGradient(listOf(ImkiPurple, ImkiPink, ImkiCyan))
 val BgGradient = Brush.verticalGradient(listOf(Color(0xFF14112E), ImkiBg, Color(0xFF07131F)))
 
 private val scheme = darkColorScheme(
-    primary = ImkiPurple,
+    primary = ImkiPurpleLight,
+    primaryContainer = ImkiPurple,
+    onPrimaryContainer = Color.White,
+    secondaryContainer = Color(0xFF3A3470),
+    onSecondaryContainer = Color.White,
+    onSecondary = Color(0xFF00222C),
+    onTertiary = Color.White,
+    onBackground = Color(0xFFEDEBFF),
     onPrimary = Color.White,
     secondary = ImkiCyan,
     tertiary = ImkiPink,
@@ -42,7 +53,14 @@ private val scheme = darkColorScheme(
 
 @Composable
 fun ImkiTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = scheme) {
+        // Teks & ikon di luar Surface defaultnya hitam (gak keliatan di latar gelap) -> paksa terang.
+        CompositionLocalProvider(
+            LocalContentColor provides scheme.onSurface,
+            LocalTextStyle provides MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+            content = content
+        )
+    }
 }
 
 /** Wajah IMKI hidup (sama dengan bola melayang). */

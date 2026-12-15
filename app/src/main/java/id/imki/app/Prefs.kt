@@ -38,11 +38,23 @@ class Prefs(context: Context) {
     var voiceName: String
         get() = sp.getString("voice_name", "") ?: ""
         set(v) = put("voice_name", v)
+    /** Gaya suara: "imut", "lembut", "normal". */
+    var voiceStyle: String
+        get() = str("voice_style", "imut")
+        set(v) = put("voice_style", v)
+
+    fun applyVoiceStyle(style: String) {
+        voiceStyle = style
+        val (rate, pitch) = VOICE_STYLES[style] ?: VOICE_STYLES.getValue("imut")
+        speechRate = rate
+        speechPitch = pitch
+    }
+
     var speechRate: Float
-        get() = sp.getFloat("speech_rate", 1.0f)
+        get() = sp.getFloat("speech_rate", 1.05f)
         set(v) = sp.edit().putFloat("speech_rate", v).apply()
     var speechPitch: Float
-        get() = sp.getFloat("speech_pitch", 1.08f)
+        get() = sp.getFloat("speech_pitch", 1.32f)
         set(v) = sp.edit().putFloat("speech_pitch", v).apply()
 
     /** Jawaban dibacakan pakai suara. */
@@ -88,6 +100,13 @@ class Prefs(context: Context) {
     val hasCloudKey: Boolean get() = geminiKey.isNotBlank() || groqKey.isNotBlank()
 
     companion object {
+        /** gaya -> (kecepatan, nada). Nada tinggi + sedikit cepat = kesan imut & ceria. */
+        val VOICE_STYLES = linkedMapOf(
+            "imut" to (1.06f to 1.32f),
+            "lembut" to (0.96f to 1.14f),
+            "normal" to (1.0f to 1.0f),
+        )
+
         const val DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
         const val FALLBACK_GEMINI_MODEL = "gemini-flash-lite-latest"
         const val DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"

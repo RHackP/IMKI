@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,6 +97,7 @@ fun SettingsScreen(
             VoiceSection(toast)
             CloudSection(toast)
             OfflineSection(toast)
+            UpdateSection()
             Text(
                 "IMKI • update terus otomatis, tanpa nomor versi.",
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -221,6 +223,16 @@ private fun VoiceSection(toast: (String) -> Unit) {
                 }) { Icon(Icons.Outlined.PlayArrow, "Coba") }
             }
         }
+        Text("Gaya suara", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        var style by remember { mutableStateOf(p.voiceStyle) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("imut" to "Imut & ceria", "lembut" to "Lembut", "normal" to "Normal").forEach { (k, label) ->
+                FilterChip(selected = style == k, onClick = {
+                    style = k; p.applyVoiceStyle(k); rate = p.speechRate; pitch = p.speechPitch
+                    Imki.speaker.preview(voiceName.ifBlank { voices.firstOrNull()?.name ?: "" }, sample(lang))
+                }, label = { Text(label) })
+            }
+        }
         Text("Kecepatan bicara: ${"%.2f".format(rate)}", fontSize = 13.sp)
         Slider(value = rate, onValueChange = { rate = it; p.speechRate = it }, valueRange = 0.6f..1.6f)
         Text("Nada suara: ${"%.2f".format(pitch)}", fontSize = 13.sp)
@@ -246,7 +258,7 @@ private fun VoiceSection(toast: (String) -> Unit) {
 }
 
 private fun sample(lang: String) = when (lang.substringBefore('-')) {
-    "id" -> "Hai, aku IMKI. Senang bisa bantu kamu hari ini."
+    "id" -> "Haii! Aku IMKI. Seneng banget bisa nemenin kamu hari ini, hehe!"
     "ms" -> "Hai, saya IMKI. Gembira dapat membantu anda hari ini."
     "jv" -> "Halo, aku IMKI. Seneng iso mbantu kowe."
     "su" -> "Halo, abdi IMKI. Bungah tiasa ngabantos anjeun."
@@ -373,5 +385,23 @@ private fun OfflineSection(toast: (String) -> Unit) {
                 "Jawaban offline lebih lambat & gak sepinter versi online.",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun UpdateSection() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var msg by remember { mutableStateOf("IMKI ngecek update sendiri tiap dibuka.") }
+    var busy by remember { mutableStateOf(false) }
+    Section("Update") {
+        Text(msg, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(enabled = !busy, onClick = {
+            busy = true; msg = "Ngecek update…"
+            scope.launch {
+                msg = runCatching { id.imki.app.Updater.check(ctx, manual = true) }.getOrElse { "Gagal cek update." }
+                busy = false
+            }
+        }) { Text(if (busy) "Ngecek…" else "Cek update sekarang") }
     }
 }

@@ -46,6 +46,12 @@ object Imki {
     fun init(application: Application) {
         app = application
         prefs = Prefs(application)
+        // Sekali aja: pindahin pengguna lama ke gaya suara imut
+        val mig = application.getSharedPreferences("imki_first", Application.MODE_PRIVATE)
+        if (!mig.getBoolean("voice_cute_v", false)) {
+            prefs.applyVoiceStyle("imut")
+            mig.edit().putBoolean("voice_cute_v", true).apply()
+        }
         store = ChatStore(application)
         brain = Brain(application, prefs, CloudAi(prefs), LocalAi(application))
         speaker = Speaker(application, prefs)
@@ -276,5 +282,7 @@ class ImkiApp : Application() {
         super.onCreate()
         Imki.init(this)
         ImkiService.createChannel(this)
+        // cek update otomatis di belakang
+        Imki.scope.launch { runCatching { Updater.check(this@ImkiApp, manual = false) } }
     }
 }
