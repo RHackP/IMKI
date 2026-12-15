@@ -1,0 +1,96 @@
+package id.imki.app
+
+import android.content.Context
+
+/** Semua pengaturan IMKI, disimpan lokal di HP. */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("imki", Context.MODE_PRIVATE)
+
+    private fun str(k: String, def: String) = sp.getString(k, def)?.ifBlank { def } ?: def
+    private fun put(k: String, v: String) = sp.edit().putString(k, v.trim()).apply()
+    private fun bool(k: String, def: Boolean) = sp.getBoolean(k, def)
+    private fun put(k: String, v: Boolean) = sp.edit().putBoolean(k, v).apply()
+
+    var geminiKey: String
+        get() = sp.getString("gemini_key", "") ?: ""
+        set(v) = put("gemini_key", v)
+    var geminiModel: String
+        get() = str("gemini_model", DEFAULT_GEMINI_MODEL)
+        set(v) = put("gemini_model", v)
+    var groqKey: String
+        get() = sp.getString("groq_key", "") ?: ""
+        set(v) = put("groq_key", v)
+    var groqModel: String
+        get() = str("groq_model", DEFAULT_GROQ_MODEL)
+        set(v) = put("groq_model", v)
+
+    /** Cara IMKI manggil pengguna. */
+    var userCall: String
+        get() = str("user_call", "Kak")
+        set(v) = put("user_call", v)
+
+    /** Kode bahasa BCP-47, misal "id-ID", "en-US". */
+    var language: String
+        get() = str("language", "id-ID")
+        set(v) = put("language", v)
+
+    /** Nama voice TTS yang dipilih (kosong = otomatis pilih suara cewek terbaik). */
+    var voiceName: String
+        get() = sp.getString("voice_name", "") ?: ""
+        set(v) = put("voice_name", v)
+    var speechRate: Float
+        get() = sp.getFloat("speech_rate", 1.0f)
+        set(v) = sp.edit().putFloat("speech_rate", v).apply()
+    var speechPitch: Float
+        get() = sp.getFloat("speech_pitch", 1.08f)
+        set(v) = sp.edit().putFloat("speech_pitch", v).apply()
+
+    /** Jawaban dibacakan pakai suara. */
+    var voiceReply: Boolean
+        get() = bool("voice_reply", true)
+        set(v) = put("voice_reply", v)
+    /** Abis IMKI ngomong, otomatis dengerin lagi. */
+    var conversationMode: Boolean
+        get() = bool("conv_mode", false)
+        set(v) = put("conv_mode", v)
+    var preferOfflineStt: Boolean
+        get() = bool("prefer_offline_stt", false)
+        set(v) = put("prefer_offline_stt", v)
+
+    /** Bola IMKI melayang di layar. */
+    var bubbleEnabled: Boolean
+        get() = bool("bubble", true)
+        set(v) = put("bubble", v)
+    /** Dengerin "IMKI please ON/OFF". */
+    var wakeEnabled: Boolean
+        get() = bool("wake", false)
+        set(v) = put("wake", v)
+    /** Pakai AI offline kalau internet mati. */
+    var offlineAiEnabled: Boolean
+        get() = bool("offline_ai", true)
+        set(v) = put("offline_ai", v)
+
+    var bubbleX: Int
+        get() = sp.getInt("bx", -1)
+        set(v) = sp.edit().putInt("bx", v).apply()
+    var bubbleY: Int
+        get() = sp.getInt("by", 300)
+        set(v) = sp.edit().putInt("by", v).apply()
+
+    var notes: List<String>
+        get() = (sp.getString("notes", "") ?: "").split("\u0001").filter { it.isNotBlank() }
+        set(v) = sp.edit().putString("notes", v.joinToString("\u0001")).apply()
+
+    var currentChatId: String
+        get() = sp.getString("current_chat", "") ?: ""
+        set(v) = sp.edit().putString("current_chat", v).apply()
+
+    val hasCloudKey: Boolean get() = geminiKey.isNotBlank() || groqKey.isNotBlank()
+
+    companion object {
+        const val DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
+        const val FALLBACK_GEMINI_MODEL = "gemini-flash-lite-latest"
+        const val DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+        const val FALLBACK_GROQ_MODEL = "llama-3.3-70b-versatile"
+    }
+}
