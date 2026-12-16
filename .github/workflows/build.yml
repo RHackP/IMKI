@@ -19,6 +19,9 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
       - name: Build APK
+        env:
+          IMKI_GEMINI_KEY: ${{ secrets.IMKI_GEMINI_KEY }}
+          IMKI_GROQ_KEY: ${{ secrets.IMKI_GROQ_KEY }}
         run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
       - name: Siapkan file
         run: |

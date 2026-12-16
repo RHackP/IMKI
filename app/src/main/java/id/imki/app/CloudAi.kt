@@ -1,7 +1,9 @@
 package id.imki.app
 
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -11,29 +13,39 @@ class AiException(message: String) : Exception(message)
 data class AiReply(val text: String, val provider: String)
 
 /**
- * AI online pakai API gratisan dengan key sendiri:
- *  1. Google Gemini (free tier) -> utama
+ * AI online pakai API gratisan:
+ *  1. Google Gemini (free tier) -> utama (bisa lihat foto & baca PDF)
  *  2. Groq (free tier)          -> cadangan
- * Fungsi blocking, panggil dari background thread.
+ * Jawaban di-stream: [onChunk] dipanggil tiap ada potongan teks baru (dari background thread).
  */
 class CloudAi(private val prefs: Prefs) {
 
-    fun ask(system: String, history: List<Msg>, deep: Boolean = false): AiReply {
+    /** Setelan "mikir" yang diterima tiap model (biar gak nyoba-nyoba terus). */
+    private val thinkingOk = mutableMapOf<String, Int>()
+
+    fun ask(
+        system: String,
+        history: List<Msg>,
+        deep: Boolean = false,
+        onChunk: ((String) -> Unit)? = null,
+    ): AiReply {
         val errors = mutableListOf<String>()
-        if (prefs.geminiKey.isNotBlank()) {
+        val gKey = prefs.effectiveGeminiKey
+        if (gKey.isNotBlank()) {
             for (model in listOf(prefs.geminiModel, Prefs.FALLBACK_GEMINI_MODEL).distinct()) {
                 try {
-                    return AiReply(gemini(model, system, history, deep), "Gemini")
+                    return AiReply(gemini(gKey, model, system, history, deep, onChunk), "Gemini")
                 } catch (e: AiException) {
                     errors += "Gemini: ${e.message}"
                     if (e.message?.contains("API key") == true) break
                 }
             }
         }
-        if (prefs.groqKey.isNotBlank()) {
+        val qKey = prefs.effectiveGroqKey
+        if (qKey.isNotBlank()) {
             for (model in listOf(prefs.groqModel, Prefs.FALLBACK_GROQ_MODEL).distinct()) {
                 try {
-                    return AiReply(groq(model, system, history, deep), "Groq")
+                    return AiReply(groq(qKey, model, system, history, deep, onChunk), "Groq")
                 } catch (e: AiException) {
                     errors += "Groq: ${e.message}"
                     if (e.message?.contains("API key") == true) break
@@ -44,68 +56,132 @@ class CloudAi(private val prefs: Prefs) {
         throw AiException(errors.distinct().joinToString("\n"))
     }
 
-    private fun gemini(model: String, system: String, history: List<Msg>, deep: Boolean): String {
+    // ------------------------------------------------------------------ Gemini
+
+    private fun geminiParts(m: Msg, withData: Boolean): JSONArray {
+        val parts = JSONArray()
+        for (a in m.attachments) {
+            val f = File(a.path)
+            when {
+                withData && f.exists() && (a.kind == "image" || a.kind == "pdf") && f.length() < 18_000_000 -> {
+                    val b64 = Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
+                    parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", a.mime).put("data", b64)))
+                }
+                withData && f.exists() && a.kind == "text" ->
+                    parts.put(JSONObject().put("text", "Isi file \"${a.name}\":\n" + f.readText().take(120_000)))
+                else -> parts.put(JSONObject().put("text", "[lampiran sebelumnya: ${a.name}]"))
+            }
+        }
+        if (m.text.isNotBlank() || parts.length() == 0) parts.put(JSONObject().put("text", m.text.ifBlank { "(lampiran)" }))
+        return parts
+    }
+
+    private fun gemini(
+        key: String, model: String, system: String, history: List<Msg>, deep: Boolean, onChunk: ((String) -> Unit)?,
+    ): String {
         val contents = JSONArray()
-        // Gemini wajib selang-seling user/model dan diawali user.
+        // Data lampiran cuma dikirim buat 2 pesan terakhir yang ada lampirannya (hemat kuota)
+        val withDataIds = history.filter { it.attachments.isNotEmpty() }.takeLast(2).map { it.id }.toSet()
         var lastRole = ""
         for (m in history) {
             val role = if (m.fromUser) "user" else "model"
             if (contents.length() == 0 && role != "user") continue
+            val parts = if (m.fromUser) geminiParts(m, m.id in withDataIds)
+            else JSONArray().put(JSONObject().put("text", m.text.ifBlank { "…" }))
             if (role == lastRole) {
-                val prev = contents.getJSONObject(contents.length() - 1).getJSONArray("parts").getJSONObject(0)
-                prev.put("text", prev.getString("text") + "\n\n" + m.text)
+                val prev = contents.getJSONObject(contents.length() - 1).getJSONArray("parts")
+                for (i in 0 until parts.length()) prev.put(parts.get(i))
             } else {
-                contents.put(JSONObject().put("role", role)
-                    .put("parts", JSONArray().put(JSONObject().put("text", m.text))))
+                contents.put(JSONObject().put("role", role).put("parts", parts))
             }
             lastRole = role
         }
-        val gen = JSONObject().put("temperature", if (deep) 0.3 else 0.7)
-        val body = JSONObject()
-            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
-            .put("contents", contents)
-            .put("generationConfig", gen)
-        val json = post(
-            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-            body.toString(), mapOf("x-goog-api-key" to prefs.geminiKey)
+
+        // Mode cepat: kecilin "mikir" buat obrolan biasa. Tiap generasi model beda format, jadi dicoba berurutan.
+        val thinkingOptions: List<JSONObject?> = if (deep) listOf(null) else listOf(
+            JSONObject().put("thinkingLevel", "minimal"),
+            JSONObject().put("thinkingLevel", "low"),
+            JSONObject().put("thinkingBudget", 0),
+            null,
         )
-        val cands = json.optJSONArray("candidates")
-        if (cands == null || cands.length() == 0) {
-            val block = json.optJSONObject("promptFeedback")?.optString("blockReason")
-            throw AiException(if (!block.isNullOrBlank()) "diblokir ($block)" else "jawaban kosong")
+        val start = if (deep) 0 else (thinkingOk[model] ?: 0)
+        var lastErr: AiException? = null
+        for (i in start until thinkingOptions.size) {
+            val gen = JSONObject().put("temperature", if (deep) 0.3 else 0.7)
+            thinkingOptions[i]?.let { gen.put("thinkingConfig", it) }
+            val body = JSONObject()
+                .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+                .put("contents", contents)
+                .put("generationConfig", gen)
+            try {
+                val out = StringBuilder()
+                stream(
+                    "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse",
+                    body.toString(), mapOf("x-goog-api-key" to key)
+                ) { json ->
+                    val parts = json.optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts") ?: return@stream
+                    for (p in 0 until parts.length()) {
+                        val part = parts.getJSONObject(p)
+                        if (part.optBoolean("thought", false)) continue
+                        val t = part.optString("text", "")
+                        if (t.isNotEmpty()) {
+                            out.append(t); onChunk?.invoke(t)
+                        }
+                    }
+                }
+                if (!deep) thinkingOk[model] = i
+                return out.toString().trim().ifBlank { throw AiException("jawaban kosong") }
+            } catch (e: BadRequest) {
+                lastErr = AiException("permintaan ditolak (${e.message})")
+                if (thinkingOptions[i] == null) throw lastErr
+            }
         }
-        val parts = cands.getJSONObject(0).optJSONObject("content")?.optJSONArray("parts")
-            ?: throw AiException("jawaban kosong")
-        val sb = StringBuilder()
-        for (i in 0 until parts.length()) {
-            val p = parts.getJSONObject(i)
-            if (p.optBoolean("thought", false)) continue
-            sb.append(p.optString("text", ""))
-        }
-        return sb.toString().trim().ifBlank { throw AiException("jawaban kosong") }
+        throw lastErr ?: AiException("gagal")
     }
 
-    private fun groq(model: String, system: String, history: List<Msg>, deep: Boolean): String {
+    // ------------------------------------------------------------------ Groq
+
+    private fun groq(
+        key: String, model: String, system: String, history: List<Msg>, deep: Boolean, onChunk: ((String) -> Unit)?,
+    ): String {
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content", system))
-        history.forEach {
-            messages.put(JSONObject().put("role", if (it.fromUser) "user" else "assistant").put("content", it.text))
+        history.forEach { m ->
+            var content = m.text
+            m.attachments.forEach { a ->
+                val f = File(a.path)
+                content += if (a.kind == "text" && f.exists()) "\n\nIsi file \"${a.name}\":\n" + f.readText().take(60_000)
+                else "\n[lampiran ${a.name} gak bisa dibaca AI cadangan]"
+            }
+            messages.put(JSONObject().put("role", if (m.fromUser) "user" else "assistant").put("content", content))
         }
         val body = JSONObject()
             .put("model", model)
             .put("messages", messages)
             .put("temperature", if (deep) 0.3 else 0.7)
             .put("max_completion_tokens", 8192)
-        if (model.startsWith("openai/gpt-oss")) body.put("reasoning_effort", if (deep) "high" else "medium")
-        val json = post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            body.toString(), mapOf("Authorization" to "Bearer ${prefs.groqKey}")
-        )
-        val text = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
-        return text?.replace(Regex("<think>[\\s\\S]*?</think>"), "")?.trim()?.ifBlank { null }
-            ?: throw AiException("jawaban kosong")
+            .put("stream", true)
+        if (model.startsWith("openai/gpt-oss")) body.put("reasoning_effort", if (deep) "high" else "low")
+        val out = StringBuilder()
+        try {
+            stream("https://api.groq.com/openai/v1/chat/completions", body.toString(), mapOf("Authorization" to "Bearer $key")) { json ->
+                val t = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content", "") ?: ""
+                if (t.isNotEmpty()) {
+                    out.append(t); onChunk?.invoke(t)
+                }
+            }
+        } catch (e: BadRequest) {
+            throw AiException("permintaan ditolak (${e.message})")
+        }
+        return out.toString().replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+            .ifBlank { throw AiException("jawaban kosong") }
     }
 
-    private fun post(url: String, body: String, headers: Map<String, String>): JSONObject {
+    // ------------------------------------------------------------------ HTTP + SSE
+
+    private class BadRequest(msg: String) : Exception(msg)
+
+    private fun stream(url: String, body: String, headers: Map<String, String>, onEvent: (JSONObject) -> Unit) {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
@@ -113,16 +189,16 @@ class CloudAi(private val prefs: Prefs) {
             conn.readTimeout = 120000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("Accept", "text/event-stream")
             headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             if (code !in 200..299) {
+                val text = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
                 val msg = runCatching { JSONObject(text).optJSONObject("error")?.optString("message") }.getOrNull()
+                if (code == 400) throw BadRequest(msg?.take(160) ?: "400")
                 throw AiException(
                     when (code) {
-                        400 -> "permintaan ditolak (${msg?.take(160) ?: code})"
                         401, 403 -> "API key salah / belum aktif"
                         404 -> "model gak ketemu"
                         429 -> "kuota gratis lagi habis, tunggu sebentar"
@@ -130,7 +206,17 @@ class CloudAi(private val prefs: Prefs) {
                     }
                 )
             }
-            return JSONObject(text)
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
+                while (true) {
+                    val line = r.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    val json = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                    json.optJSONObject("error")?.let { throw AiException(it.optString("message").take(160)) }
+                    onEvent(json)
+                }
+            }
         } catch (e: IOException) {
             throw AiException("koneksi gagal")
         } finally {

@@ -46,7 +46,8 @@ class Speaker(context: Context, private val prefs: Prefs) : TextToSpeech.OnInitL
             }
 
             override fun onDone(utteranceId: String?) {
-                if (utteranceId == lastId) main.post { finish() }
+                if (utteranceId?.startsWith("s") == true) main.post { streamDone() }
+                else if (utteranceId == lastId) main.post { finish() }
             }
 
             @Deprecated("Deprecated in Java")
@@ -55,7 +56,8 @@ class Speaker(context: Context, private val prefs: Prefs) : TextToSpeech.OnInitL
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
-                if (utteranceId == lastId) main.post { finish() }
+                if (utteranceId?.startsWith("s") == true) main.post { streamDone() }
+                else if (utteranceId == lastId) main.post { finish() }
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
@@ -141,6 +143,45 @@ class Speaker(context: Context, private val prefs: Prefs) : TextToSpeech.OnInitL
         }
     }
 
+    // ---------------- ngomong sambil jawaban masih ditulis (streaming)
+
+    private var streamOpen = false
+    private var outstanding = 0
+    private var streamSeq = 0
+
+    private fun streamDone() {
+        if (outstanding > 0) outstanding--
+        if (!streamOpen && outstanding == 0) finish()
+    }
+
+    fun streamStart(onFinished: (() -> Unit)? = null) {
+        if (ready) tts.stop()
+        onDone = onFinished
+        streamOpen = true
+        outstanding = 0
+        if (!ready) return
+        val voice = pickVoice()
+        if (voice != null) tts.voice = voice else tts.language = Locale.forLanguageTag(prefs.language)
+        tts.setSpeechRate(prefs.speechRate)
+        tts.setPitch(prefs.speechPitch)
+    }
+
+    fun streamAdd(text: String) {
+        if (!streamOpen || !ready) return
+        val clean = cleanForSpeech(text)
+        if (clean.isBlank()) return
+        splitChunks(clean, 3000).forEach { chunk ->
+            outstanding++
+            tts.speak(chunk, TextToSpeech.QUEUE_ADD, Bundle(), "s${streamSeq++}")
+        }
+    }
+
+    fun streamEnd() {
+        if (!streamOpen) return
+        streamOpen = false
+        if (outstanding == 0) finish()
+    }
+
     fun preview(voiceName: String, sample: String) {
         if (!ready) return
         tts.stop()
@@ -148,11 +189,13 @@ class Speaker(context: Context, private val prefs: Prefs) : TextToSpeech.OnInitL
         tts.setSpeechRate(prefs.speechRate)
         tts.setPitch(prefs.speechPitch)
         lastId = "preview"
-        tts.speak(sample, TextToSpeech.QUEUE_FLUSH, Bundle(), "preview")
+        tts.speak(cleanForSpeech(sample), TextToSpeech.QUEUE_FLUSH, Bundle(), "preview")
     }
 
     fun stop() {
         onDone = null
+        streamOpen = false
+        outstanding = 0
         if (ready) tts.stop()
         if (speaking) {
             speaking = false
@@ -173,6 +216,7 @@ class Speaker(context: Context, private val prefs: Prefs) : TextToSpeech.OnInitL
         )
 
         fun cleanForSpeech(s: String): String = s
+            .replace(Regex("\\bIMKI\\b"), "Imki") // dibaca "imki", bukan dieja
             .replace(Regex("```[\\s\\S]*?```"), " ")
             .lines().filterNot { it.trim().startsWith("|") }.joinToString("\n") // tabel gak dibacain
             .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")

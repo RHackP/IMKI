@@ -220,9 +220,17 @@ class ImkiService : Service() {
         overlayShown = true
 
         jobs += Imki.scope.launch { Imki.mood.collectLatest { f.mood = it; if (it != Mood.IDLE) wakeUp() } }
+        // sembunyi sementara kalau aplikasi IMKI lagi dibuka
+        jobs += Imki.scope.launch {
+            Imki.appOpen.collectLatest { open ->
+                if (open && menuOpen) closeMenu()
+                container.visibility = if (open) View.GONE else View.VISIBLE
+                if (open) captionView?.visibility = View.GONE
+            }
+        }
         jobs += Imki.scope.launch {
             Imki.caption.collectLatest { c ->
-                if (c.isNotBlank() && !menuOpen && root != null && (Imki.listening.value || Imki.busy.value || Imki.speaker.speaking || Imki.mood.value == Mood.CONFUSED)) {
+                if (c.isNotBlank() && !menuOpen && root != null && !Imki.appOpen.value && (Imki.listening.value || Imki.busy.value || Imki.speaker.speaking || Imki.mood.value == Mood.CONFUSED)) {
                     showCaption(c)
                 }
             }
@@ -330,19 +338,19 @@ class ImkiService : Service() {
 
     // ------------------------------------------------------------------ menu tools melingkar
 
-    private data class Tool(val icon: String, val label: String, val action: () -> Unit)
+    private data class Tool(val icon: Int, val label: String, val action: () -> Unit)
 
     private fun tools(): List<Tool> = listOf(
-        Tool("💬", "Chat") { openApp(null) },
-        Tool("🎙", "Suara") { Imki.toggleListening() },
-        Tool("📷", "Scan") { openApp("scan") },
-        Tool("🔳", "Barcode") { openApp("barcode_make") },
-        Tool("🎓", "Mahasiswa") { soon("Mode Mahasiswa") },
-        Tool("🖼", "Gambar") { soon("Generate gambar") },
-        Tool("🎬", "Video") { Toast.makeText(this, "Video: Coming Soon", Toast.LENGTH_SHORT).show() },
-        Tool("🗺", "Maps") { soon("Maps IMKI") },
-        Tool("✂", "Edit") { soon("Edit foto/video & hapus objek") },
-        Tool("⚙", "Setelan") { openApp("settings") },
+        Tool(R.drawable.ln_chat, "Chat") { openApp(null) },
+        Tool(R.drawable.ln_mic, "Suara") { Imki.toggleListening() },
+        Tool(R.drawable.ln_scan, "Scan") { openApp("scan") },
+        Tool(R.drawable.ln_qr, "Barcode") { openApp("barcode_make") },
+        Tool(R.drawable.ln_study, "Mahasiswa") { openApp("student") },
+        Tool(R.drawable.ln_image, "Gambar") { openApp("image") },
+        Tool(R.drawable.ln_video, "Video") { Toast.makeText(this, "Video: Coming Soon", Toast.LENGTH_SHORT).show() },
+        Tool(R.drawable.ln_map, "Maps") { openApp("maps") },
+        Tool(R.drawable.ln_edit, "Edit") { openApp("edit") },
+        Tool(R.drawable.ln_settings, "Setelan") { openApp("settings") },
     )
 
     private fun soon(name: String) {
@@ -406,14 +414,15 @@ class ImkiService : Service() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        val icon = TextView(this).apply {
-            text = tool.icon
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        val icon = android.widget.ImageView(this).apply {
+            setImageResource(tool.icon)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            val pad = (size * 0.2f).toInt()
+            setPadding(pad, pad, pad, pad)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.argb(235, 123, 92, 255), Color.argb(235, 47, 160, 255))
-            ).apply { cornerRadius = size * 0.3f; setStroke((1 * dp).toInt(), Color.argb(120, 255, 255, 255)) }
+                intArrayOf(Color.argb(225, 30, 26, 60), Color.argb(225, 16, 22, 40))
+            ).apply { cornerRadius = size * 0.3f; setStroke((1 * dp).toInt(), Color.argb(110, 169, 150, 255)) }
             elevation = 4 * dp
         }
         col.addView(icon, LinearLayout.LayoutParams((size * 0.78f).toInt(), (size * 0.78f).toInt()))

@@ -1,5 +1,26 @@
 package id.imki.app.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import id.imki.app.Attachment
+import id.imki.app.Attachments
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -168,9 +189,10 @@ private fun Messages(modifier: Modifier, onCopy: (String, String) -> Unit) {
     val conv by Imki.current.collectAsState()
     val busy by Imki.busy.collectAsState()
     val state = rememberLazyListState()
-    LaunchedEffect(conv.messages.size, busy) {
-        val n = conv.messages.size + if (busy) 1 else 0
-        if (n > 0) state.animateScrollToItem(n - 1)
+    val lastLen = conv.messages.lastOrNull()?.text?.length ?: 0
+    LaunchedEffect(conv.messages.size, lastLen / 200) {
+        val n = conv.messages.size
+        if (n > 0) state.animateScrollToItem(n - 1, Int.MAX_VALUE / 2)
     }
     if (conv.messages.isEmpty()) {
         Column(
@@ -207,15 +229,15 @@ private fun Messages(modifier: Modifier, onCopy: (String, String) -> Unit) {
         items(conv.messages, key = { it.id }) { m ->
             if (m.fromUser) UserBubble(m, onCopy) else ImkiBubble(m, onCopy, busy)
         }
-        if (busy) item(key = "thinking") { Thinking() }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun UserBubble(m: Msg, onCopy: (String, String) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Box(
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        m.attachments.forEach { a -> AttachmentView(a, Modifier.padding(bottom = 4.dp)) }
+        if (m.text.isNotBlank()) Box(
             Modifier
                 .widthIn(max = 300.dp)
                 .clip(RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp))
@@ -227,7 +249,33 @@ private fun UserBubble(m: Msg, onCopy: (String, String) -> Unit) {
 }
 
 @Composable
+fun AttachmentView(a: Attachment, modifier: Modifier = Modifier) {
+    if (a.kind == "image") {
+        val bmp = remember(a.path) { Attachments.thumbnail(a.path) }
+        if (bmp != null) {
+            androidx.compose.foundation.Image(
+                bmp.asImageBitmap(), a.name,
+                modifier = modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(14.dp)),
+                contentScale = ContentScale.FillWidth
+            )
+            return
+        }
+    }
+    Row(
+        modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x26FFFFFF)).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(if (a.kind == "pdf") Icons.Outlined.PictureAsPdf else Icons.Outlined.Description, null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(a.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+    }
+}
+
+@Composable
 private fun ImkiBubble(m: Msg, onCopy: (String, String) -> Unit, busy: Boolean) {
+    val streamingId by Imki.streamingId.collectAsState()
+    val status by Imki.status.collectAsState()
+    val streaming = streamingId == m.id
     Column(Modifier.fillMaxWidth()) {
         Box(
             Modifier
@@ -235,8 +283,13 @@ private fun ImkiBubble(m: Msg, onCopy: (String, String) -> Unit, busy: Boolean) 
                 .clip(RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
                 .background(Color(0x22FFFFFF))
                 .padding(horizontal = 14.dp, vertical = 10.dp)
-        ) { MarkdownView(m.text, onCopy) }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
+        ) {
+            Column {
+                if (m.text.isNotBlank()) MarkdownView(m.text, onCopy)
+                if (streaming) WorkingStatus(status.ifBlank { "Lagi mikir…" }, top = m.text.isNotBlank())
+            }
+        }
+        if (!streaming) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
             if (m.source.isNotBlank()) {
                 Text(m.source, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             } else Spacer(Modifier.weight(1f))
@@ -254,24 +307,46 @@ private fun SmallIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, des
     }
 }
 
+/** Status kerja IMKI yang berubah-ubah (kayak "Nyusun kerangka…"). */
 @Composable
-private fun Thinking() {
+private fun WorkingStatus(text: String, top: Boolean) {
     val t = rememberInfiniteTransition(label = "dots")
-    val a by t.animateFloat(0.3f, 1f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "a")
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        LiveFace(30.dp)
+    val a by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "a")
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (top) 8.dp else 0.dp)) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(ImkiCyan.copy(alpha = a)))
         Spacer(Modifier.width(8.dp))
-        Text("IMKI lagi mikir…", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = a), fontSize = 13.sp)
+        androidx.compose.animation.AnimatedContent(targetState = text, label = "status") { s ->
+            Text(s, color = ImkiCyan.copy(alpha = 0.55f + 0.45f * a), fontSize = 13.sp)
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InputBar(onMicPermission: (() -> Unit) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf(listOf<Attachment>()) }
+    var menu by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
     val listening by Imki.listening.collectAsState()
     val partial by Imki.partial.collectAsState()
     val busy by Imki.busy.collectAsState()
+
+    fun add(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        loading = true
+        scope.launch {
+            val got = withContext(Dispatchers.IO) { uris.take(5).mapNotNull { Attachments.import(ctx, it) } }
+            loading = false
+            if (got.size < uris.size) Imki.toast.tryEmit("Ada file yang jenisnya belum didukung")
+            pending = pending + got
+        }
+    }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { add(it) }
+    val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it) }
+
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
         AnimatedVisibility(listening) {
             Text(
@@ -279,23 +354,69 @@ private fun InputBar(onMicPermission: (() -> Unit) -> Unit) {
                 color = ImkiCyan, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp)
             )
         }
+        if (pending.isNotEmpty() || loading) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically
+            ) {
+                pending.forEach { a ->
+                    Box {
+                        AttachmentView(a, Modifier.height(64.dp))
+                        Box(
+                            Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(Color(0xCC000000))
+                                .clickable { pending = pending - a },
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Outlined.Close, "Hapus", modifier = Modifier.size(14.dp)) }
+                    }
+                }
+                if (loading) Text("Nyiapin file…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Row(verticalAlignment = Alignment.Bottom) {
+            Box {
+                IconButton(onClick = { menu = true }, modifier = Modifier.padding(bottom = 4.dp)) {
+                    Icon(Icons.Outlined.AddCircleOutline, "Lampirkan foto/file", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Foto") }, leadingIcon = { Icon(Icons.Outlined.Image, null) },
+                        onClick = {
+                            menu = false
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        })
+                    DropdownMenuItem(
+                        text = { Text("Dokumen (PDF, Word, PPT, TXT)") }, leadingIcon = { Icon(Icons.Outlined.Description, null) },
+                        onClick = {
+                            menu = false
+                            docPicker.launch(arrayOf(
+                                "application/pdf", "text/*",
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            ))
+                        })
+                }
+            }
+            val dim = MaterialTheme.colorScheme.onSurface
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                placeholder = { Text("Tanya atau suruh IMKI…") },
+                placeholder = { Text("Tanya atau suruh IMKI…", color = dim.copy(alpha = 0.32f)) },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(22.dp),
                 maxLines = 6,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = ImkiPurple,
-                    unfocusedBorderColor = Color(0x33FFFFFF),
+                    focusedTextColor = dim,
+                    unfocusedTextColor = dim.copy(alpha = 0.55f),
+                    focusedBorderColor = ImkiPurple.copy(alpha = 0.8f),
+                    unfocusedBorderColor = Color(0x22FFFFFF),
                     focusedContainerColor = Color(0x14FFFFFF),
-                    unfocusedContainerColor = Color(0x14FFFFFF),
+                    unfocusedContainerColor = Color(0x0DFFFFFF),
+                    cursorColor = ImkiCyan,
                 )
             )
             Spacer(Modifier.width(8.dp))
-            if (text.isBlank()) {
+            if (text.isBlank() && pending.isEmpty()) {
                 MicButton(listening) { onMicPermission { Imki.toggleListening() } }
             } else {
                 Box(
@@ -303,8 +424,8 @@ private fun InputBar(onMicPermission: (() -> Unit) -> Unit) {
                     contentAlignment = Alignment.Center
                 ) {
                     IconButton(onClick = {
-                        if (!busy) {
-                            Imki.send(text); text = ""
+                        if (!busy && !loading) {
+                            Imki.send(text, attachments = pending); text = ""; pending = emptyList()
                         }
                     }) { Icon(Icons.AutoMirrored.Outlined.Send, "Kirim", tint = Color.White) }
                 }

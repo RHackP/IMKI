@@ -97,7 +97,12 @@ class Prefs(context: Context) {
         get() = sp.getString("current_chat", "") ?: ""
         set(v) = sp.edit().putString("current_chat", v).apply()
 
-    val hasCloudKey: Boolean get() = geminiKey.isNotBlank() || groqKey.isNotBlank()
+    /** Key yang dipakai: punya pengguna sendiri, kalau kosong pakai key bawaan aplikasi. */
+    val effectiveGeminiKey: String get() = geminiKey.ifBlank { BuiltinKeys.gemini }
+    val effectiveGroqKey: String get() = groqKey.ifBlank { BuiltinKeys.groq }
+    val usingBuiltinKey: Boolean get() = geminiKey.isBlank() && groqKey.isBlank() && hasCloudKey
+
+    val hasCloudKey: Boolean get() = effectiveGeminiKey.isNotBlank() || effectiveGroqKey.isNotBlank()
 
     companion object {
         /** gaya -> (kecepatan, nada). Nada tinggi + sedikit cepat = kesan imut & ceria. */
@@ -112,4 +117,13 @@ class Prefs(context: Context) {
         const val DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
         const val FALLBACK_GROQ_MODEL = "llama-3.3-70b-versatile"
     }
+}
+
+/** Key bawaan, ditanam waktu build dari GitHub Secret (gak ada di kode). */
+object BuiltinKeys {
+    private fun decode(s: String): String = if (s.isEmpty()) "" else
+        String(s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()).reversed()
+
+    val gemini: String by lazy { decode(BuildConfig.BUILTIN_GEMINI) }
+    val groq: String by lazy { decode(BuildConfig.BUILTIN_GROQ) }
 }

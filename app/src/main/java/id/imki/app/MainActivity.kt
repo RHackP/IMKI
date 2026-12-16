@@ -99,11 +99,13 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
     override fun onResume() {
         super.onResume()
         visible = true
+        Imki.appOpen.value = true
         Imki.brain.host = this
     }
 
     override fun onPause() {
         visible = false
+        Imki.appOpen.value = false
         super.onPause()
     }
 
@@ -121,6 +123,7 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
             "barcode_make" -> { barcodeTab = 1; screen = Screen.BARCODE }
             "settings" -> screen = Screen.SETTINGS
             "chat" -> screen = Screen.CHAT
+            "student", "image", "maps", "edit" -> toast("Fitur ini lagi dibangun, nanti masuk lewat update otomatis")
         }
     }
 

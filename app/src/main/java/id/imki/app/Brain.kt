@@ -53,12 +53,17 @@ class Brain(
     }
 
     /** Jawaban AI (online, lalu offline). [history] sudah termasuk pesan user terakhir. */
-    suspend fun ai(history: List<Msg>, deep: Boolean = false): Answer {
+    suspend fun ai(
+        history: List<Msg>,
+        deep: Boolean = false,
+        onChunk: ((String) -> Unit)? = null,
+        onStatus: ((String) -> Unit)? = null,
+    ): Answer {
         val online = Net.isOnline(context)
         var cloudError: String? = null
         if (online && prefs.hasCloudKey) {
             try {
-                val r = withContext(Dispatchers.IO) { cloud.ask(systemPrompt(deep), history, deep) }
+                val r = withContext(Dispatchers.IO) { cloud.ask(systemPrompt(deep), history, deep, onChunk) }
                 val (spoken, cmds) = extractCommands(r.text)
                 val results = withContext(Dispatchers.Main) {
                     cmds.mapNotNull { router.handle(it) }
@@ -72,6 +77,7 @@ class Brain(
             }
         }
         if (prefs.offlineAiEnabled && local.isReady()) {
+            onStatus?.invoke(if (cloudError != null) "AI online gagal, pindah ke AI offline…" else "Mikir pakai AI offline…")
             return try {
                 val r = withContext(Dispatchers.Default) { local.ask(offlinePrompt(), history) }
                 Answer(r, "AI Offline")

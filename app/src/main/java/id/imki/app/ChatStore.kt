@@ -6,6 +6,14 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+/** Lampiran chat: foto, PDF, atau dokumen teks (Word/TXT diubah jadi teks). */
+data class Attachment(
+    val kind: String, // image | pdf | text
+    val path: String,
+    val name: String,
+    val mime: String,
+)
+
 data class Msg(
     val id: String = UUID.randomUUID().toString(),
     val fromUser: Boolean,
@@ -13,6 +21,7 @@ data class Msg(
     val time: Long = System.currentTimeMillis(),
     /** Dari mana jawabannya: "Gemini", "Groq", "Offline AI", "Perintah HP", dll. */
     val source: String = "",
+    val attachments: List<Attachment> = emptyList(),
 )
 
 data class Conversation(
@@ -47,6 +56,7 @@ class ChatStore(context: Context) {
     }
 
     fun delete(id: String) {
+        load(id)?.messages?.forEach { m -> m.attachments.forEach { File(it.path).delete() } }
         file(id).delete()
     }
 
@@ -61,8 +71,12 @@ class ChatStore(context: Context) {
     private fun toJson(c: Conversation): JSONObject {
         val arr = JSONArray()
         c.messages.forEach {
+            val att = JSONArray()
+            it.attachments.forEach { a ->
+                att.put(JSONObject().put("k", a.kind).put("p", a.path).put("n", a.name).put("m", a.mime))
+            }
             arr.put(JSONObject().put("id", it.id).put("u", it.fromUser).put("t", it.text)
-                .put("time", it.time).put("src", it.source))
+                .put("time", it.time).put("src", it.source).put("att", att))
         }
         return JSONObject().put("id", c.id).put("title", c.title).put("created", c.created)
             .put("updated", c.updated).put("titled", c.titled).put("messages", arr)
@@ -72,7 +86,12 @@ class ChatStore(context: Context) {
         val arr = o.getJSONArray("messages")
         val msgs = (0 until arr.length()).map {
             val m = arr.getJSONObject(it)
-            Msg(m.getString("id"), m.getBoolean("u"), m.getString("t"), m.getLong("time"), m.optString("src"))
+            val att = m.optJSONArray("att")
+            val list = if (att == null) emptyList() else (0 until att.length()).map { j ->
+                val a = att.getJSONObject(j)
+                Attachment(a.getString("k"), a.getString("p"), a.getString("n"), a.getString("m"))
+            }
+            Msg(m.getString("id"), m.getBoolean("u"), m.getString("t"), m.getLong("time"), m.optString("src"), list)
         }
         return Conversation(
             o.getString("id"), o.getString("title"), o.getLong("created"), o.getLong("updated"),

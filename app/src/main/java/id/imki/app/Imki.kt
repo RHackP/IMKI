@@ -111,34 +111,33 @@ object Imki {
 
     // ------------------------------------------------------------------ kirim pesan
 
-    fun send(text: String, viaVoice: Boolean = false) {
+    /** Status kerja IMKI yang lagi jalan (ditampilkan di chat & samping bola). */
+    val status = MutableStateFlow("")
+    /** Id pesan IMKI yang lagi ditulis (streaming). */
+    val streamingId = MutableStateFlow("")
+    /** Bola disembunyikan sementara karena aplikasi IMKI lagi dibuka. */
+    val appOpen = MutableStateFlow(false)
+
+    fun send(text: String, viaVoice: Boolean = false, attachments: List<Attachment> = emptyList()) {
         val t = text.trim()
-        if (t.isEmpty() || busy.value) return
+        if ((t.isEmpty() && attachments.isEmpty()) || busy.value) return
         lastViaVoice = viaVoice
         stopSpeaking()
-        val user = Msg(fromUser = true, text = t)
+        val user = Msg(fromUser = true, text = t, attachments = attachments)
         var c = current.value
         c = c.copy(messages = c.messages + user, updated = System.currentTimeMillis())
         commit(c)
 
-        val quick = brain.local(t)
-        if (quick != null) {
-            deliver(quick, viaVoice)
-            return
-        }
-        busy.value = true
-        mood.value = Mood.THINKING
-        caption.value = "Mikir dulu…"
-        scope.launch {
-            val ans = try {
-                brain.ai(current.value.messages)
-            } catch (e: Throwable) {
-                Answer("Ada error: ${e.message}", "IMKI")
+        if (attachments.isEmpty()) {
+            val quick = brain.local(t)
+            if (quick != null) {
+                deliver(quick, viaVoice)
+                return
             }
-            busy.value = false
-            deliver(ans, viaVoice)
-            maybeTitle()
         }
+        val reply = Msg(fromUser = false, text = "", source = "")
+        current.value = current.value.copy(messages = current.value.messages + reply)
+        runAi(current.value.messages.dropLast(1), reply.id, deep = false, viaVoice = viaVoice, phases = phasesFor(user))
     }
 
     /** Ulangi jawaban: IMKI mikir ulang lebih teliti dan ganti jawaban itu. */
@@ -150,24 +149,158 @@ object Imki {
         val history = c.messages.subList(0, idx)
         val lastUser = history.lastOrNull { it.fromUser } ?: return
         stopSpeaking()
-        val quick = brain.local(lastUser.text)
+        if (lastUser.attachments.isEmpty()) {
+            brain.local(lastUser.text)?.let { q ->
+                replaceMsg(msgId) { it.copy(text = q.text, source = q.source) }
+                return
+            }
+        }
+        replaceMsg(msgId) { it.copy(text = "", source = "") }
+        runAi(history, msgId, deep = true, viaVoice = false,
+            phases = listOf("Ngecek ulang jawaban sebelumnya…", "Verifikasi fakta & hitungan…", "Nyusun jawaban yang lebih pasti…"))
+    }
+
+    private fun replaceMsg(id: String, f: (Msg) -> Msg) {
+        val cur = current.value
+        val list = cur.messages.map { if (it.id == id) f(it) else it }
+        current.value = cur.copy(messages = list)
+    }
+
+    /** Teks yang boleh ditampilkan/diucapkan saat streaming (perintah [[CMD]] disembunyikan). */
+    private fun visible(raw: String): String {
+        var t = raw.replace(Regex("\\[\\[\\s*CMD\\s*:[^\\]]*]]", RegexOption.IGNORE_CASE), "")
+        val open = t.indexOf("[[")
+        if (open >= 0) t = t.substring(0, open)
+        return t
+    }
+
+    private fun runAi(history: List<Msg>, replyId: String, deep: Boolean, viaVoice: Boolean, phases: List<String>) {
         busy.value = true
         mood.value = Mood.THINKING
-        caption.value = "Ngecek ulang…"
+        streamingId.value = replyId
+        val speakIt = prefs.voiceReply || viaVoice
+        var continueListening = false
+        if (speakIt) speaker.streamStart { if (continueListening) startListening() }
+
+        val raw = StringBuilder()
+        var spokenUpTo = 0
+        var gotChunk = false
+        var lastUi = 0L
+
+        // status yang ganti-ganti sesuai kerjaan sampai teks pertama muncul
+        val phaseJob = scope.launch {
+            var i = 0
+            while (!gotChunk) {
+                status.value = phases[i % phases.size]
+                caption.value = status.value
+                if (i < phases.size - 1) i++
+                kotlinx.coroutines.delay(1700)
+            }
+        }
+
+        fun speakNewSentences(final: Boolean) {
+            if (!speakIt) return
+            val text = visible(raw.toString())
+            if (text.length <= spokenUpTo) return
+            val rest = text.substring(spokenUpTo)
+            // jangan bacain blok kode yang belum ditutup
+            val fences = Regex("```").findAll(text.substring(0, spokenUpTo)).count()
+            if (fences % 2 == 1) {
+                val close = rest.indexOf("```")
+                if (close < 0) return
+                spokenUpTo += close + 3
+                speakNewSentences(final); return
+            }
+            val cut = if (final) rest.length else {
+                val m = Regex("[.!?…](\\s|$)|\\n").findAll(rest).lastOrNull() ?: return
+                m.range.last + 1
+            }
+            var piece = rest.substring(0, cut)
+            val fenceAt = piece.indexOf("```")
+            if (fenceAt >= 0) piece = piece.substring(0, fenceAt).also { spokenUpTo += fenceAt + 3 - cut }
+            spokenUpTo += cut
+            speaker.streamAdd(piece)
+        }
+
         scope.launch {
-            val ans = if (quick != null) quick else try {
-                brain.ai(history, deep = true)
+            val ans = try {
+                brain.ai(
+                    history, deep,
+                    onChunk = { chunk ->
+                        scope.launch {
+                            raw.append(chunk)
+                            if (!gotChunk) {
+                                gotChunk = true
+                                status.value = "Lagi nulis jawaban…"
+                                mood.value = Mood.HAPPY
+                            }
+                            val now = System.currentTimeMillis()
+                            if (now - lastUi > 60) {
+                                lastUi = now
+                                val v = visible(raw.toString())
+                                replaceMsg(replyId) { it.copy(text = v) }
+                                caption.value = Speaker.cleanForSpeech(v).takeLast(140)
+                            }
+                            speakNewSentences(false)
+                        }
+                    },
+                    onStatus = { st -> scope.launch { status.value = st; caption.value = st } },
+                )
             } catch (e: Throwable) {
                 Answer("Ada error: ${e.message}", "IMKI")
             }
+            // tunggu potongan terakhir yang mungkin masih antre di main thread
+            kotlinx.coroutines.yield()
+            gotChunk = true
+            phaseJob.cancel()
+            status.value = ""
+            streamingId.value = ""
             busy.value = false
-            val cur = current.value
-            val list = cur.messages.toMutableList()
-            val i = list.indexOfFirst { it.id == msgId }
-            if (i >= 0) list[i] = list[i].copy(text = ans.text, source = ans.source + " • dicek ulang", time = System.currentTimeMillis())
-            commit(cur.copy(messages = list, updated = System.currentTimeMillis()))
-            mood.value = if (ans.source == "IMKI") Mood.CONFUSED else Mood.HAPPY
-            if (prefs.voiceReply) speak(ans.text, false)
+            val source = if (deep) ans.source + " • dicek ulang" else ans.source
+            replaceMsg(replyId) { it.copy(text = ans.text, source = source, time = System.currentTimeMillis()) }
+            commit(current.value.copy(updated = System.currentTimeMillis()))
+            caption.value = Speaker.cleanForSpeech(ans.text).take(140)
+            mood.value = when {
+                ans.source == "IMKI" -> Mood.CONFUSED
+                ans.uiAction == "bubble_off" -> Mood.SLEEPY
+                else -> Mood.HAPPY
+            }
+            ans.uiAction?.let { handleUiAction(it) }
+            continueListening = viaVoice && prefs.conversationMode && !ans.endConversation && ans.uiAction == null
+            if (speakIt) {
+                if (raw.isEmpty()) {
+                    // jawaban gak di-stream (AI offline / error) -> bacain semuanya
+                    speaker.streamAdd(ans.text)
+                } else {
+                    raw.setLength(0); raw.append(ans.text)
+                    speakNewSentences(true)
+                }
+                speaker.streamEnd()
+            } else if (continueListening) startListening()
+            if (!deep) maybeTitle()
+        }
+    }
+
+    /** Status yang muncul sesuai jenis permintaan, kayak orang yang lagi ngerjain. */
+    private fun phasesFor(m: Msg): List<String> {
+        val t = m.text.lowercase()
+        val kinds = m.attachments.map { it.kind }
+        return when {
+            "image" in kinds -> listOf("Ngeliat fotonya…", "Nganalisa detail di foto…", "Nyusun penjelasan…")
+            "pdf" in kinds || "text" in kinds -> listOf("Membaca dokumen…", "Nyari poin-poin penting…", "Nyusun rangkuman…")
+            Regex("makalah|skripsi|jurnal|proposal|essay|esai|laporan|artikel").containsMatchIn(t) ->
+                listOf("Memahami tugasnya…", "Nyusun kerangka…", "Nulis isi per bagian…", "Ngerapihin bahasanya…")
+            Regex("tabel|bandingkan|bandingin|perbandingan|vs\\b|beda").containsMatchIn(t) ->
+                listOf("Ngumpulin datanya…", "Nyusun tabel perbandingan…")
+            Regex("hitung|berapa|rumus|persamaan|matematika|\\d+\\s*[x*/+-]\\s*\\d+").containsMatchIn(t) ->
+                listOf("Ngitung dulu…", "Ngecek hasil hitungan…")
+            Regex("terjemah|translate|artinya|bahasa inggris").containsMatchIn(t) -> listOf("Nerjemahin…")
+            Regex("kode|coding|program|script|python|kotlin|javascript|html|error").containsMatchIn(t) ->
+                listOf("Baca masalahnya…", "Nulis kodenya…", "Ngecek kodenya…")
+            Regex("resep|masak").containsMatchIn(t) -> listOf("Nyari resepnya…", "Nyusun langkah-langkah…")
+            Regex("ringkas|rangkum|simpulkan").containsMatchIn(t) -> listOf("Membaca isinya…", "Ngerangkum…")
+            Regex("ide|saran|rekomendasi").containsMatchIn(t) -> listOf("Nyari ide…", "Milih yang paling pas…")
+            else -> listOf("Memahami pertanyaan…", "Mikir jawabannya…")
         }
     }
 
