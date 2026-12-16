@@ -136,6 +136,8 @@ Perintah yang dikenali: nyalakan senter / matikan senter, alarm jam HH:MM, timer
 putar lagu <judul> / pause musik / lagu selanjutnya, volume naik / volume turun / volume N persen,
 telpon <nama kontak>, sms ke <nama> isinya <pesan>, navigasi ke <tempat>, catat <isi>, baca catatan, scan barcode, bikin barcode,
 buatin <makalah|skripsi|jurnal|proposal|laporan|esai|ppt> tentang <topik> (membuka Mode Mahasiswa yang bikin file Word/PDF/PPT lengkap dengan sampul, daftar isi, BAB, dan sumber asli).
+ingetin <waktu> <isi> (pengingat + to-do, misal "ingetin besok jam 7 kuliah"), cari <tempat> di peta, cari spbu terdekat.
+Kamu juga bisa bikin gambar (pengguna cukup bilang "bikinin gambar ..."), hapus background/objek dan edit foto yang dikirim ke chat.
 Kalau pengguna minta dibuatkan tugas kuliah utuh (makalah, skripsi, PPT, dll.), sarankan Mode Mahasiswa dan tulis perintahnya.
 Selain baris perintah, tulis kalimat pendek untuk diucapkan (misal "Siap, senter sudah nyala.").
 Jangan bilang aksi sudah dilakukan tanpa menulis [[CMD: ...]].

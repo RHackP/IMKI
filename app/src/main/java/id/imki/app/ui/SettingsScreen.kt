@@ -97,6 +97,7 @@ fun SettingsScreen(
             VoiceSection(toast)
             CloudSection(toast)
             OfflineSection(toast)
+            BackupSection(toast)
             UpdateSection()
             Text(
                 "IMKI • update terus otomatis, tanpa nomor versi.",
@@ -403,5 +404,47 @@ private fun UpdateSection() {
                 busy = false
             }
         }) { Text(if (busy) "Ngecek…" else "Cek update sekarang") }
+    }
+}
+
+@Composable
+private fun BackupSection(toast: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val save = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { id.imki.app.Backup.export(ctx, uri) } }
+            busy = false
+            r.onSuccess { toast("Cadangan tersimpan: ${it.chats} obrolan, ${it.tasks} to-do, ${it.notes} catatan") }
+                .onFailure { toast(it.message ?: "Gagal bikin cadangan") }
+        }
+    }
+    val open = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { id.imki.app.Backup.restore(ctx, uri) } }
+            busy = false
+            r.onSuccess { toast("Dipulihkan: ${it.chats} obrolan, ${it.tasks} to-do, ${it.notes} catatan baru") }
+                .onFailure { toast(it.message ?: "Gagal memulihkan") }
+        }
+    }
+    Section("Cadangan") {
+        Text("Simpan riwayat chat (plus foto/lampiran), catatan, dan to-do ke file .zip. Bisa dipulihkan di HP baru. API key gak ikut disimpan.",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !busy, onClick = {
+                val d = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+                save.launch("IMKI-cadangan-$d.zip")
+            }) { Text(if (busy) "Tunggu…" else "Bikin cadangan") }
+            OutlinedButton(enabled = !busy, onClick = { open.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("Pulihkan") }
+        }
     }
 }

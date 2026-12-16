@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">IMKI</string>
+    <string name="widget_desc">Ngobrol sama IMKI dan lihat to-do kamu</string>
 </resources>

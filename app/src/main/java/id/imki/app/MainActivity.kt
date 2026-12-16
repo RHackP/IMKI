@@ -28,12 +28,13 @@ import id.imki.app.ui.StudentScreen
 import id.imki.app.ui.ImageScreen
 import id.imki.app.ui.MapsScreen
 import id.imki.app.ui.EditScreen
+import id.imki.app.ui.TasksScreen
 import id.imki.app.student.DocType
 import id.imki.app.student.StudentJob
 
 class MainActivity : ComponentActivity(), CommandRouter.Host {
 
-    private enum class Screen { CHAT, SETTINGS, BARCODE, STUDENT, IMAGE, MAPS, EDIT }
+    private enum class Screen { CHAT, SETTINGS, BARCODE, STUDENT, IMAGE, MAPS, EDIT, TASKS }
 
     private var screen by mutableStateOf(Screen.CHAT)
     private var barcodeTab by mutableIntStateOf(0)
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
                         toast = ::toast,
                     )
                     Screen.STUDENT -> StudentScreen(onBack = { screen = Screen.CHAT }, toast = ::toast)
+                    Screen.TASKS -> TasksScreen(onBack = { screen = Screen.CHAT }, toast = ::toast)
                     Screen.EDIT -> androidx.compose.runtime.key(editKey) {
                         EditScreen(0, editPath, onBack = { screen = Screen.CHAT }, onSendTo = { p, t -> openImage(t, p) }, toast = ::toast)
                     }
@@ -157,6 +159,8 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
             "image" -> openImage(0, null)
             "maps" -> { mapQuery = null; mapKey++; screen = Screen.MAPS }
             "edit" -> { editPath = null; editKey++; screen = Screen.EDIT }
+            "tasks" -> screen = Screen.TASKS
+            "listen" -> { screen = Screen.CHAT; withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { Imki.startListening() } }
             else -> if (a.startsWith("edit:photo:")) {
                 editPath = a.removePrefix("edit:photo:"); editKey++; screen = Screen.EDIT
             } else if (a.startsWith("maps:")) {

@@ -56,6 +56,7 @@ class CommandRouter(private val act: Context, private val prefs: Prefs, private 
             ?: imkiTools(t)
             ?: help(t)
             ?: flashlight(t)
+            ?: tasks(t)
             ?: timer(t)
             ?: alarm(t)
             ?: timeDate(t)
@@ -203,6 +204,32 @@ class CommandRouter(private val act: Context, private val prefs: Prefs, private 
             else -> "."
         }
         return Result("Baterai $pct persen$extra")
+    }
+
+    // ---------------------------------------------------------------- pengingat & to-do
+
+    private fun tasks(t: String): Result? {
+        if (hasRe(t, "^(buka )?(daftar )?(to[- ]?do|todo|pengingat|reminder)( list)?$")) return Result("Buka to-do.", silent = true, uiAction = "tasks")
+        if (hasRe(t, "(apa aja|lihat|liat|cek|baca|bacain|ada) (to[- ]?do|todo|tugas|pengingat|jadwal|reminder)") ||
+            hasRe(t, "^(to[- ]?do|todo|tugas|jadwal) (aku|gua|gue|saya)?( hari ini)?( apa)?$")) {
+            id.imki.app.tasks.TaskStore.init(act)
+            val list = id.imki.app.tasks.TaskStore.pendingToday()
+            if (list.isEmpty()) return Result("Gak ada to-do yang nunggu, $call. Santai dulu~")
+            val txt = list.take(6).joinToString("; ") { it.title + id.imki.app.tasks.TaskStore.whenText(it.due).let { w -> if (w.isBlank()) "" else " ($w)" } }
+            return Result("Ada ${list.size} to-do: $txt.")
+        }
+        val isReminder = hasRe(t, "^(tolong |coba |imki )*(ingetin|ingatkan|ingetkan|ingatin|remind)")
+        val isTodo = hasRe(t, "^(tolong |coba )*(tambah|tambahin|tambahkan|masukin|catat|bikin|buat)( ke)? (to[- ]?do|todo|daftar tugas|pengingat|reminder)")
+        if (!isReminder && !isTodo) return null
+        val due = id.imki.app.tasks.TaskParse.due(t)
+        val title = id.imki.app.tasks.TaskParse.title(t)
+        if (title.isBlank()) return Result("Mau diingetin soal apa, $call?")
+        if (isReminder && due == null) return Result("Jam berapa aku harus ngingetin \"$title\", $call? Misal: ingetin jam 7 malam $title.")
+        val repeat = when { hasRe(t, "(setiap|tiap) hari") -> "daily"; hasRe(t, "(setiap|tiap) minggu") -> "weekly"; else -> "" }
+        id.imki.app.tasks.TaskStore.add(act, id.imki.app.tasks.TaskItem(title = title, due = due ?: 0L, repeat = repeat))
+        id.imki.app.tasks.TaskWidget.refresh(act)
+        val w = if (due != null) " ${id.imki.app.tasks.TaskStore.whenText(due)}" else ""
+        return Result(if (due != null) "Siap, nanti aku ingetin$w: $title." else "Oke, \"$title\" udah masuk to-do.")
     }
 
     // ---------------------------------------------------------------- alarm & timer

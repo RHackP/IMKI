@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="12dp" android:background="@drawable/widget_bg">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/w_face" android:layout_width="44dp" android:layout_height="44dp"
+            android:src="@drawable/ic_face" android:contentDescription="IMKI" />
+        <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginStart="10dp" android:text="IMKI" android:textColor="#FFFFFF"
+            android:textSize="17sp" android:textStyle="bold" />
+        <ImageView android:id="@+id/w_talk" android:layout_width="40dp" android:layout_height="40dp"
+            android:padding="9dp" android:background="@drawable/widget_btn" android:src="@drawable/ln_mic"
+            android:contentDescription="Ngobrol" />
+        <ImageView android:id="@+id/w_chat" android:layout_width="40dp" android:layout_height="40dp"
+            android:layout_marginStart="8dp" android:padding="9dp" android:background="@drawable/widget_btn"
+            android:src="@drawable/ln_chat" android:contentDescription="Chat" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/w_tasks" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:orientation="vertical">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="To-do" android:textColor="#2FD3FF" android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:id="@+id/w_t1" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="#E6E3FF" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:paddingTop="3dp" />
+        <TextView android:id="@+id/w_t2" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="#E6E3FF" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:paddingTop="3dp" />
+        <TextView android:id="@+id/w_t3" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="#E6E3FF" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:paddingTop="3dp" />
+        <TextView android:id="@+id/w_empty" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Belum ada to-do. Bilang aja: &quot;ingetin besok jam 7 kuliah&quot;"
+            android:textColor="#A6A3C8" android:textSize="12sp" android:paddingTop="3dp" />
+    </LinearLayout>
+</LinearLayout>

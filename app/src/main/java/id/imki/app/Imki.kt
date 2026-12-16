@@ -74,6 +74,9 @@ object Imki {
         conversations.value = store.list()
     }
 
+    /** Dipanggil setelah pulihkan cadangan. */
+    fun reloadChats() = scope.launch { refreshList() }
+
     // ------------------------------------------------------------------ riwayat
 
     fun newChat() {
@@ -522,5 +525,10 @@ class ImkiApp : Application() {
         ImkiService.createChannel(this)
         // cek update otomatis di belakang
         Imki.scope.launch { runCatching { Updater.check(this@ImkiApp, manual = false) } }
+        runCatching {
+            id.imki.app.tasks.TaskStore.init(this)
+            id.imki.app.tasks.Reminders.channel(this)
+            id.imki.app.tasks.Reminders.rescheduleAll(this)
+        }
     }
 }
