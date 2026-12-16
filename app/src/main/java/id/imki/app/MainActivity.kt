@@ -26,18 +26,21 @@ import id.imki.app.ui.ImkiTheme
 import id.imki.app.ui.SettingsScreen
 import id.imki.app.ui.StudentScreen
 import id.imki.app.ui.ImageScreen
+import id.imki.app.ui.MapsScreen
 import id.imki.app.student.DocType
 import id.imki.app.student.StudentJob
 
 class MainActivity : ComponentActivity(), CommandRouter.Host {
 
-    private enum class Screen { CHAT, SETTINGS, BARCODE, STUDENT, IMAGE }
+    private enum class Screen { CHAT, SETTINGS, BARCODE, STUDENT, IMAGE, MAPS }
 
     private var screen by mutableStateOf(Screen.CHAT)
     private var barcodeTab by mutableIntStateOf(0)
     private var imageTab by mutableIntStateOf(0)
     private var imagePath by mutableStateOf<String?>(null)
     private var imageKey by mutableIntStateOf(0)
+    private var mapQuery by mutableStateOf<String?>(null)
+    private var mapKey by mutableIntStateOf(0)
 
     private var pendingGranted: (() -> Unit)? = null
     private var pendingRetryText: String? = null
@@ -86,6 +89,12 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
                         toast = ::toast,
                     )
                     Screen.STUDENT -> StudentScreen(onBack = { screen = Screen.CHAT }, toast = ::toast)
+                    Screen.MAPS -> androidx.compose.runtime.key(mapKey) {
+                        MapsScreen(mapQuery, onBack = { screen = Screen.CHAT },
+                            onLocationPermission = { then ->
+                                withPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), then)
+                            }, toast = ::toast)
+                    }
                     Screen.IMAGE -> androidx.compose.runtime.key(imageKey) {
                         ImageScreen(imageTab, imagePath, onBack = { screen = Screen.CHAT }, toast = ::toast)
                     }
@@ -140,8 +149,11 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
             "chat" -> screen = Screen.CHAT
             "student" -> screen = Screen.STUDENT
             "image" -> openImage(0, null)
-            "maps", "edit" -> toast("Fitur ini lagi dibangun, nanti masuk lewat update otomatis")
-            else -> if (a.startsWith("image:")) {
+            "maps" -> { mapQuery = null; mapKey++; screen = Screen.MAPS }
+            "edit" -> toast("Fitur ini lagi dibangun, nanti masuk lewat update otomatis")
+            else -> if (a.startsWith("maps:")) {
+                mapQuery = a.removePrefix("maps:"); mapKey++; screen = Screen.MAPS
+            } else if (a.startsWith("image:")) {
                 val parts = a.split(":", limit = 3)
                 openImage(if (parts[1] == "object") 2 else if (parts[1] == "bg") 1 else 0, parts.getOrNull(2))
             } else if (a.startsWith("student:")) {

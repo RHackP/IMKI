@@ -132,6 +132,13 @@ class CommandRouter(private val act: Context, private val prefs: Prefs, private 
             return Result("Siap, aku buka Mode Mahasiswa ya, $call.", silent = true, uiAction = "student:$type:$topic")
         }
         if (hasRe(t, "^(buka )?mode mahasiswa$")) return Result("Buka Mode Mahasiswa.", silent = true, uiAction = "student")
+        if (hasRe(t, "^(buka )?(peta|maps|map)( imki)?$")) return Result("Buka peta.", silent = true, uiAction = "maps")
+        Regex("^(?:tolong |coba )?(?:cari|cariin|tunjukin|tunjukkan|lihat|liat)(?:kan)? (.+?) (?:di|pakai|pake) (?:peta|maps|map)$").find(t)?.let {
+            return Result("Aku cariin di peta ya.", silent = true, uiAction = "maps:" + it.groupValues[1])
+        }
+        Regex("^(?:cari|cariin|ada) (spbu|atm|masjid|apotek|minimarket|bengkel|rumah sakit|klinik|toilet)( terdekat| di dekat sini| deket sini| sekitar sini)$").find(t)?.let {
+            return Result("Aku cariin di peta ya.", silent = true, uiAction = "maps:" + it.groupValues[1])
+        }
         return null
     }
 
