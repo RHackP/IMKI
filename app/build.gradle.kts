@@ -91,6 +91,7 @@ dependencies {
     implementation("com.google.mediapipe:tasks-genai:0.10.27")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 
     // "IMKI please ON/OFF" offline
     implementation("com.alphacephei:vosk-android:0.3.75")

@@ -107,12 +107,31 @@ class CommandRouter(private val act: Context, private val prefs: Prefs, private 
         return null
     }
 
+    private val studentRe = Regex(
+        "^(?:(?:tolong|imki|coba|bisa|pls|please|dong|aku mau|gua mau|gue mau|saya mau|mau) )*(bikin|buat|buatkan|bikinin|buatin|garap|garapin|susun|susunin|kerjain) (makalah|skripsi|jurnal|artikel jurnal|proposal( penelitian)?|laporan( praktikum)?|esai|essay|ppt|presentasi|powerpoint|slide)( (?:tentang|mengenai|soal|judul|dengan judul|bertema)? ?(.*))?$"
+    )
+
     private fun imkiTools(t: String): Result? {
         if (hasRe(t, "(scan|pindai|baca|cek) (barcode|qr|kode qr|qr code|kode batang)") ||
             hasRe(t, "^(scan|pindai)$")) return Result("Buka scanner.", silent = true, uiAction = "scan")
         if (hasRe(t, "(bikin|buat|buatkan|bikinin|generate) (barcode|qr|kode qr|qr code|kode batang)"))
             return Result("Buka pembuat barcode.", silent = true, uiAction = "barcode_make")
         if (hasRe(t, "(bikin|buat|generate|buatkan|bikinin) video")) return Result("Fitur bikin video masih Coming Soon, $call.")
+        studentRe.find(t)?.let { m ->
+            val kind = m.groupValues[2]
+            val type = when {
+                kind.startsWith("skripsi") -> "SKRIPSI"
+                kind.startsWith("jurnal") || kind.startsWith("artikel") -> "JURNAL"
+                kind.startsWith("proposal") -> "PROPOSAL"
+                kind.startsWith("laporan") -> "LAPORAN"
+                kind.startsWith("esai") || kind.startsWith("essay") -> "ESAI"
+                kind.startsWith("ppt") || kind.startsWith("presentasi") || kind.startsWith("powerpoint") || kind.startsWith("slide") -> "PPT"
+                else -> "MAKALAH"
+            }
+            val topic = m.groupValues[6].trim().removeSuffix(" dong").removeSuffix(" ya")
+            return Result("Siap, aku buka Mode Mahasiswa ya, $call.", silent = true, uiAction = "student:$type:$topic")
+        }
+        if (hasRe(t, "^(buka )?mode mahasiswa$")) return Result("Buka Mode Mahasiswa.", silent = true, uiAction = "student")
         return null
     }
 

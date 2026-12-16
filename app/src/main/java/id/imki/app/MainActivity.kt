@@ -24,10 +24,13 @@ import id.imki.app.ui.BarcodeScreen
 import id.imki.app.ui.ChatScreen
 import id.imki.app.ui.ImkiTheme
 import id.imki.app.ui.SettingsScreen
+import id.imki.app.ui.StudentScreen
+import id.imki.app.student.DocType
+import id.imki.app.student.StudentJob
 
 class MainActivity : ComponentActivity(), CommandRouter.Host {
 
-    private enum class Screen { CHAT, SETTINGS, BARCODE }
+    private enum class Screen { CHAT, SETTINGS, BARCODE, STUDENT }
 
     private var screen by mutableStateOf(Screen.CHAT)
     private var barcodeTab by mutableIntStateOf(0)
@@ -78,6 +81,7 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
                         onWakeToggle = ::setWake,
                         toast = ::toast,
                     )
+                    Screen.STUDENT -> StudentScreen(onBack = { screen = Screen.CHAT }, toast = ::toast)
                     Screen.BARCODE -> BarcodeScreen(
                         startTab = barcodeTab,
                         onBack = { screen = Screen.CHAT },
@@ -123,7 +127,14 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
             "barcode_make" -> { barcodeTab = 1; screen = Screen.BARCODE }
             "settings" -> screen = Screen.SETTINGS
             "chat" -> screen = Screen.CHAT
-            "student", "image", "maps", "edit" -> toast("Fitur ini lagi dibangun, nanti masuk lewat update otomatis")
+            "student" -> screen = Screen.STUDENT
+            "image", "maps", "edit" -> toast("Fitur ini lagi dibangun, nanti masuk lewat update otomatis")
+            else -> if (a.startsWith("student:")) {
+                val parts = a.split(":", limit = 3)
+                val type = runCatching { DocType.valueOf(parts[1]) }.getOrDefault(DocType.MAKALAH)
+                StudentJob.prefill.value = type to parts.getOrElse(2) { "" }
+                screen = Screen.STUDENT
+            }
         }
     }
 
