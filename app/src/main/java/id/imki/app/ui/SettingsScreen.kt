@@ -96,6 +96,7 @@ fun SettingsScreen(
             ProfileSection()
             VoiceSection(toast)
             CloudSection(toast)
+            RewindSection(toast)
             OfflineSection(toast)
             BackupSection(toast)
             UpdateSection()
@@ -445,6 +446,58 @@ private fun BackupSection(toast: (String) -> Unit) {
                 save.launch("IMKI-cadangan-$d.zip")
             }) { Text(if (busy) "Tunggu…" else "Bikin cadangan") }
             OutlinedButton(enabled = !busy, onClick = { open.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("Pulihkan") }
+        }
+    }
+}
+
+@Composable
+private fun RewindSection(toast: (String) -> Unit) {
+    val p = Imki.prefs
+    val scope = rememberCoroutineScope()
+    var key by remember { mutableStateOf(p.rewindKey) }
+    var model by remember { mutableStateOf(p.rewindModel) }
+    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var chatFirst by remember { mutableStateOf(p.rewindChatFirst) }
+    var images by remember { mutableStateOf(p.rewindImages) }
+    var video by remember { mutableStateOf(p.rewindVideo) }
+    var imgModel by remember { mutableStateOf(p.rewindImageModel) }
+    var busy by remember { mutableStateOf(false) }
+    var showAll by remember { mutableStateOf(false) }
+    Section("Rewind AI (opsional)") {
+        Text("Pakai token akun Rewind lu buat ngobrol, gambar, dan video AI yang gerak beneran. Key cuma disimpan di HP ini, gak ikut di APK buat temen.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        KeyField("Rewind API key (sk-rewind-…)", key) { key = it; p.rewindKey = it }
+        if (key.isNotBlank()) {
+            OutlinedTextField(model, { model = it; p.rewindModel = it }, label = { Text("Model chat Rewind") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) { runCatching { id.imki.app.Rewind.models(key.trim()) } }
+                        busy = false
+                        r.onSuccess { models = it; if (it.isEmpty()) toast("Daftar model kosong") else toast("Key oke, ada ${it.size} model") }
+                            .onFailure { toast(it.message ?: "Gagal nyambung ke Rewind") }
+                    }
+                }) { Text(if (busy) "Ngecek…" else "Cek key & daftar model") }
+            }
+            if (models.isNotEmpty()) {
+                val shown = if (showAll) models else models.take(12)
+                shown.forEach { m ->
+                    Row(Modifier.fillMaxWidth().clickable { model = m; p.rewindModel = m }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(m == model, { model = m; p.rewindModel = m })
+                        Text(m, fontSize = 13.sp)
+                    }
+                }
+                if (models.size > 12) TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Ringkas" else "Lihat semua (${models.size})") }
+            }
+            SwitchRow("Ngobrol pakai Rewind duluan", "Kalau mati, Rewind cuma jadi cadangan pas Gemini/Groq gagal", chatFirst) { chatFirst = it; p.rewindChatFirst = it }
+            SwitchRow("Bikin gambar pakai Rewind", "Kalau gagal, otomatis balik ke layanan gratis", images) { images = it; p.rewindImages = it }
+            if (images) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("black-forest-labs/flux.2-klein-4b" to "Flux Klein (hemat)", "black-forest-labs/flux.2-pro" to "Flux Pro (bagus)").forEach { (id, l) ->
+                    FilterChip(imgModel == id, { imgModel = id; p.rewindImageModel = id }, label = { Text(l, fontSize = 12.sp) })
+                }
+            }
+            SwitchRow("Video AI gerak beneran pakai Rewind", "Makan token lumayan banyak per video. Kalau gagal, balik ke video animasi gratis", video) { video = it; p.rewindVideo = it }
         }
     }
 }

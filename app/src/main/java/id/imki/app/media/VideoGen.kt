@@ -167,6 +167,19 @@ object VideoGen {
         context: Context, idea: String, style: String, ratio: String, seconds: Int, captions: Boolean,
         onStatus: (String) -> Unit, onProgress: (Float) -> Unit,
     ): File {
+        val prefs = Imki.prefs
+        if (prefs.rewindKey.isNotBlank() && prefs.rewindVideo) {
+            onStatus("Minta Rewind bikin video AI…"); onProgress(0.05f)
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val prompt = ImageTools.enhance(idea, style)
+                    id.imki.app.Rewind.video(prefs.rewindKey, prompt, seconds, ratio, ImageTools.newFile(context, "mp4")) { st -> onStatus(st) }
+                }
+            }
+            r.onSuccess { onProgress(1f); onStatus("Selesai!"); return it }
+            onStatus("Rewind gagal (${r.exceptionOrNull()?.message}), pakai cara gratis…")
+            kotlinx.coroutines.delay(1500)
+        }
         val n = DURATIONS[seconds] ?: 3
         val (w, h) = RATIOS[ratio] ?: (720 to 1280)
         onStatus("Nyusun adegan…"); onProgress(0.03f)

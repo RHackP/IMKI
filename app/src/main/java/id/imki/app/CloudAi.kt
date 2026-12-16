@@ -30,6 +30,14 @@ class CloudAi(private val prefs: Prefs) {
         onChunk: ((String) -> Unit)? = null,
     ): AiReply {
         val errors = mutableListOf<String>()
+        val rKey = prefs.rewindKey
+        fun tryRewind(): AiReply? {
+            if (rKey.isBlank()) return null
+            return try {
+                AiReply(openAiChat(Rewind.BASE + "/chat/completions", rKey, prefs.rewindModel, system, history, deep, onChunk, "Rewind"), "Rewind")
+            } catch (e: AiException) { errors += "Rewind: ${e.message}"; null }
+        }
+        if (prefs.rewindChatFirst) tryRewind()?.let { return it }
         val gKey = prefs.effectiveGeminiKey
         if (gKey.isNotBlank()) {
             for (model in listOf(prefs.geminiModel, Prefs.FALLBACK_GEMINI_MODEL).distinct()) {
@@ -45,13 +53,14 @@ class CloudAi(private val prefs: Prefs) {
         if (qKey.isNotBlank()) {
             for (model in listOf(prefs.groqModel, Prefs.FALLBACK_GROQ_MODEL).distinct()) {
                 try {
-                    return AiReply(groq(qKey, model, system, history, deep, onChunk), "Groq")
+                    return AiReply(openAiChat("https://api.groq.com/openai/v1/chat/completions", qKey, model, system, history, deep, onChunk, "Groq"), "Groq")
                 } catch (e: AiException) {
                     errors += "Groq: ${e.message}"
                     if (e.message?.contains("API key") == true) break
                 }
             }
         }
+        if (!prefs.rewindChatFirst) tryRewind()?.let { return it }
         if (errors.isEmpty()) throw AiException("Belum ada API key. Isi dulu di Pengaturan.")
         throw AiException(errors.distinct().joinToString("\n"))
     }
@@ -142,8 +151,9 @@ class CloudAi(private val prefs: Prefs) {
 
     // ------------------------------------------------------------------ Groq
 
-    private fun groq(
-        key: String, model: String, system: String, history: List<Msg>, deep: Boolean, onChunk: ((String) -> Unit)?,
+    /** Chat gaya OpenAI (Groq, Rewind, dll.). */
+    private fun openAiChat(
+        url: String, key: String, model: String, system: String, history: List<Msg>, deep: Boolean, onChunk: ((String) -> Unit)?, who: String,
     ): String {
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content", system))
         history.forEach { m ->
@@ -161,10 +171,10 @@ class CloudAi(private val prefs: Prefs) {
             .put("temperature", if (deep) 0.3 else 0.7)
             .put("max_completion_tokens", 8192)
             .put("stream", true)
-        if (model.startsWith("openai/gpt-oss")) body.put("reasoning_effort", if (deep) "high" else "low")
+        if (who == "Groq" && model.startsWith("openai/gpt-oss")) body.put("reasoning_effort", if (deep) "high" else "low")
         val out = StringBuilder()
         try {
-            stream("https://api.groq.com/openai/v1/chat/completions", body.toString(), mapOf("Authorization" to "Bearer $key")) { json ->
+            stream(url, body.toString(), mapOf("Authorization" to "Bearer $key")) { json ->
                 val t = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content", "") ?: ""
                 if (t.isNotEmpty()) {
                     out.append(t); onChunk?.invoke(t)
@@ -200,6 +210,7 @@ class CloudAi(private val prefs: Prefs) {
                 throw AiException(
                     when (code) {
                         401, 403 -> "API key salah / belum aktif"
+                        402 -> "token/saldo habis"
                         404 -> "model gak ketemu"
                         429 -> "kuota gratis lagi habis, tunggu sebentar"
                         else -> "HTTP $code ${msg?.take(160) ?: ""}".trim()
@@ -207,14 +218,27 @@ class CloudAi(private val prefs: Prefs) {
                 )
             }
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
+                var sawData = false
+                val raw = StringBuilder()
                 while (true) {
                     val line = r.readLine() ?: break
+                    if (!sawData && raw.length < 2_000_000) raw.append(line).append('\n')
                     if (!line.startsWith("data:")) continue
+                    sawData = true
                     val data = line.removePrefix("data:").trim()
                     if (data.isEmpty() || data == "[DONE]") continue
                     val json = runCatching { JSONObject(data) }.getOrNull() ?: continue
                     json.optJSONObject("error")?.let { throw AiException(it.optString("message").take(160)) }
                     onEvent(json)
+                }
+                // server yang gak dukung streaming: balasan JSON biasa
+                if (!sawData && raw.isNotBlank()) {
+                    val j = runCatching { JSONObject(raw.toString()) }.getOrNull() ?: throw AiException("balasan server gak dikenal")
+                    j.optJSONObject("error")?.let { throw AiException(it.optString("message").take(160)) }
+                    val msg = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                    if (msg != null) {
+                        onEvent(JSONObject().put("choices", JSONArray().put(JSONObject().put("delta", JSONObject().put("content", msg.optString("content"))))))
+                    } else onEvent(j)
                 }
             }
         } catch (e: IOException) {

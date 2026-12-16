@@ -24,6 +24,27 @@ class Prefs(context: Context) {
         get() = str("groq_model", DEFAULT_GROQ_MODEL)
         set(v) = put("groq_model", v)
 
+    // Rewind AI (opsional, key punya pengguna sendiri, gak pernah ikut di APK)
+    var rewindKey: String
+        get() = sp.getString("rewind_key", "") ?: ""
+        set(v) = put("rewind_key", v)
+    var rewindModel: String
+        get() = str("rewind_model", DEFAULT_REWIND_MODEL)
+        set(v) = put("rewind_model", v)
+    var rewindImageModel: String
+        get() = str("rewind_image_model", "black-forest-labs/flux.2-klein-4b")
+        set(v) = put("rewind_image_model", v)
+    /** Pakai Rewind duluan buat ngobrol (sebelum Gemini/Groq). */
+    var rewindChatFirst: Boolean
+        get() = bool("rewind_chat_first", false)
+        set(v) = put("rewind_chat_first", v)
+    var rewindImages: Boolean
+        get() = bool("rewind_images", true)
+        set(v) = put("rewind_images", v)
+    var rewindVideo: Boolean
+        get() = bool("rewind_video", false)
+        set(v) = put("rewind_video", v)
+
     /** Cara IMKI manggil pengguna. */
     var userCall: String
         get() = str("user_call", "Kak")
@@ -102,7 +123,7 @@ class Prefs(context: Context) {
     val effectiveGroqKey: String get() = groqKey.ifBlank { BuiltinKeys.groq }
     val usingBuiltinKey: Boolean get() = geminiKey.isBlank() && groqKey.isBlank() && hasCloudKey
 
-    val hasCloudKey: Boolean get() = effectiveGeminiKey.isNotBlank() || effectiveGroqKey.isNotBlank()
+    val hasCloudKey: Boolean get() = effectiveGeminiKey.isNotBlank() || effectiveGroqKey.isNotBlank() || rewindKey.isNotBlank()
 
     companion object {
         /** gaya -> (kecepatan, nada). Nada tinggi + sedikit cepat = kesan imut & ceria. */
@@ -116,6 +137,7 @@ class Prefs(context: Context) {
         const val FALLBACK_GEMINI_MODEL = "gemini-flash-lite-latest"
         const val DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
         const val FALLBACK_GROQ_MODEL = "llama-3.3-70b-versatile"
+        const val DEFAULT_REWIND_MODEL = "qwen/qwen3.5-9b"
     }
 }
 

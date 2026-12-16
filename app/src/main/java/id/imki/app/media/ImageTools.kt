@@ -65,6 +65,14 @@ object ImageTools {
         onStatus("Nyusun ide gambarnya…")
         val p = enhance(prompt, style)
         val (w, h) = RATIOS[ratio] ?: (768 to 768)
+        val prefs = Imki.prefs
+        if (prefs.rewindKey.isNotBlank() && prefs.rewindImages) {
+            onStatus("Lagi ngegambar pakai Rewind…")
+            val big = 1024f / maxOf(w, h)
+            val rw = ((w * big).toInt() / 64) * 64; val rh = ((h * big).toInt() / 64) * 64
+            runCatching { return id.imki.app.Rewind.image(prefs.rewindKey, prefs.rewindImageModel, p, rw, rh, newFile(context, "png")) }
+                .onFailure { onStatus("Rewind gagal (${it.message}), pindah ke layanan gratis…") }
+        }
         onStatus("Lagi ngegambar…")
         return ImageGen.generate(p, newFile(context, "jpg"), w, h) { s -> onStatus("Antre layanan gambar gratis… $s dtk") }
     }
