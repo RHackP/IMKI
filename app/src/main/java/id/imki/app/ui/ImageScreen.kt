@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,15 +106,17 @@ fun ImageScreen(startTab: Int, startPath: String?, onBack: () -> Unit, toast: (S
             Tab(tab == 0, { tab = 0 }, text = { Text("Bikin") })
             Tab(tab == 1, { tab = 1 }, text = { Text("Hapus BG") })
             Tab(tab == 2, { tab = 2 }, text = { Text("Hapus objek") })
+            Tab(tab == 3, { tab = 3 }, text = { Text("Video") })
         }
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = tab == 0).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = tab == 0 || tab == 3).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (tab) {
                 0 -> GenTab(toast) { path, t -> handoff = path; tab = t }
                 1 -> BgTab(handoff, toast)
-                else -> ObjectTab(handoff, toast)
+                2 -> ObjectTab(handoff, toast)
+                else -> VideoGenTab(toast)
             }
         }
     }
@@ -470,5 +473,62 @@ private fun markHole(m: BooleanArray, w: Int, h: Int, x0: Float, y0: Float, x1: 
         for (y in max(0, (cy - r).toInt())..min(h - 1, (cy + r).toInt()))
             for (x in max(0, (cx - r).toInt())..min(w - 1, (cx + r).toInt()))
                 if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r2) m[y * w + x] = true
+    }
+}
+
+// ------------------------------------------------------------------ video dari gambar AI
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun VideoGenTab(toast: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val job = id.imki.app.media.VideoJob
+    val running by job.running.collectAsState()
+    val status by job.status.collectAsState()
+    val progress by job.progress.collectAsState()
+    val result by job.result.collectAsState()
+    val error by job.error.collectAsState()
+    var idea by remember { mutableStateOf(job.prefill.value.orEmpty()) }
+    var style by remember { mutableStateOf("Bebas") }
+    var ratio by remember { mutableStateOf("9:16") }
+    var seconds by remember { mutableIntStateOf(10) }
+    var captions by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { job.prefill.value = null }
+
+    Box2 {
+        OutlinedTextField(idea, { idea = it }, Modifier.fillMaxWidth(), label = { Text("Video tentang apa?") },
+            placeholder = { Text("mis. kucing astronot jalan-jalan di bulan") }, minLines = 2, enabled = !running)
+        Text("Gaya", color = ImkiCyan, fontWeight = FontWeight.Bold)
+        ChipRow(ImageTools.STYLES.keys.toList(), style) { style = it }
+        Text("Ukuran", color = ImkiCyan, fontWeight = FontWeight.Bold)
+        ChipRow(id.imki.app.media.VideoGen.RATIOS.keys.toList(), ratio) { ratio = it }
+        Text("Durasi", color = ImkiCyan, fontWeight = FontWeight.Bold)
+        ChipRow(id.imki.app.media.VideoGen.DURATIONS.keys.map { "$it detik" }, "$seconds detik") { seconds = it.removeSuffix(" detik").toInt() }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Tulisan per adegan", Modifier.weight(1f)); androidx.compose.material3.Switch(captions, { captions = it })
+        }
+        if (running) {
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = ImkiPurpleLight)
+            Text(status, fontSize = 13.sp)
+            TextButton(onClick = { job.cancel() }) { Text("Batalkan") }
+        } else Button(
+            onClick = { if (idea.isBlank()) toast("Tulis dulu idenya") else job.start(idea.trim(), style, ratio, seconds, captions) },
+            modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = ImkiPurple, contentColor = Color.White),
+        ) { Text("Bikin video", fontWeight = FontWeight.Bold) }
+        Text("Video dibuat dari beberapa gambar AI yang dianimasiin (zoom, geser, transisi). Objeknya gak gerak beneran. Karena layanan gambarnya gratis, tiap adegan antre ±45 detik, jadi video 10 detik butuh sekitar 2-3 menit. Boleh ditinggal, tetap jalan.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    error?.let { Text("Gagal: $it", color = Color(0xFFFF8A8A)) }
+    result?.let { f ->
+        Box2 {
+            Text("Videonya jadi!", fontWeight = FontWeight.Bold)
+            Text("${f.name} • ${(f.length() / 1024).coerceAtLeast(1)} KB", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { FileActions.open(ctx, f) }) { Text("Putar") }
+                OutlinedButton(onClick = { val w = FileActions.saveToDevice(ctx, f); toast(if (w != null) "Tersimpan di $w" else "Gagal nyimpen") }) { Text("Simpan") }
+                OutlinedButton(onClick = { FileActions.share(ctx, f) }) { Text("Bagikan") }
+            }
+        }
     }
 }

@@ -347,7 +347,7 @@ class ImkiService : Service() {
         Tool(R.drawable.ln_qr, "Barcode") { openApp("barcode_make") },
         Tool(R.drawable.ln_study, "Mahasiswa") { openApp("student") },
         Tool(R.drawable.ln_image, "Gambar") { openApp("image") },
-        Tool(R.drawable.ln_video, "Video") { Toast.makeText(this, "Video: Coming Soon", Toast.LENGTH_SHORT).show() },
+        Tool(R.drawable.ln_video, "Video") { openApp("video") },
         Tool(R.drawable.ln_map, "Maps") { openApp("maps") },
         Tool(R.drawable.ln_edit, "Edit") { openApp("edit") },
         Tool(R.drawable.ln_settings, "Setelan") { openApp("settings") },

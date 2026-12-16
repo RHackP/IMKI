@@ -157,11 +157,14 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
             "chat" -> screen = Screen.CHAT
             "student" -> screen = Screen.STUDENT
             "image" -> openImage(0, null)
+            "video" -> openImage(3, null)
             "maps" -> { mapQuery = null; mapKey++; screen = Screen.MAPS }
             "edit" -> { editPath = null; editKey++; screen = Screen.EDIT }
             "tasks" -> screen = Screen.TASKS
             "listen" -> { screen = Screen.CHAT; withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { Imki.startListening() } }
-            else -> if (a.startsWith("edit:photo:")) {
+            else -> if (a.startsWith("video:")) {
+                id.imki.app.media.VideoJob.prefill.value = a.removePrefix("video:"); openImage(3, null)
+            } else if (a.startsWith("edit:photo:")) {
                 editPath = a.removePrefix("edit:photo:"); editKey++; screen = Screen.EDIT
             } else if (a.startsWith("maps:")) {
                 mapQuery = a.removePrefix("maps:"); mapKey++; screen = Screen.MAPS

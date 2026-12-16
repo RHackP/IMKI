@@ -117,7 +117,9 @@ class CommandRouter(private val act: Context, private val prefs: Prefs, private 
             hasRe(t, "^(scan|pindai)$")) return Result("Buka scanner.", silent = true, uiAction = "scan")
         if (hasRe(t, "(bikin|buat|buatkan|bikinin|generate) (barcode|qr|kode qr|qr code|kode batang)"))
             return Result("Buka pembuat barcode.", silent = true, uiAction = "barcode_make")
-        if (hasRe(t, "(bikin|buat|generate|buatkan|bikinin) video")) return Result("Fitur bikin video masih Coming Soon, $call.")
+        Regex("(?:bikin|buat|generate|buatkan|bikinin|buatin) (?:sebuah |satu )?video(?: (?:tentang|soal|dari|yang|berupa))? ?(.*)$").find(t)?.let {
+            return Result("Siap, aku buka pembuat video ya, $call.", silent = true, uiAction = "video:" + it.groupValues[1].trim())
+        }
         studentRe.find(t)?.let { m ->
             val kind = m.groupValues[2]
             val type = when {

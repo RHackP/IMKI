@@ -141,7 +141,7 @@ Kamu juga bisa bikin gambar (pengguna cukup bilang "bikinin gambar ..."), hapus 
 Kalau pengguna minta dibuatkan tugas kuliah utuh (makalah, skripsi, PPT, dll.), sarankan Mode Mahasiswa dan tulis perintahnya.
 Selain baris perintah, tulis kalimat pendek untuk diucapkan (misal "Siap, senter sudah nyala.").
 Jangan bilang aksi sudah dilakukan tanpa menulis [[CMD: ...]].
-Fitur bikin video saat ini masih "Coming Soon".
+Kamu bisa bikin video pendek gratis dari gambar AI yang dianimasikan (bilang "bikinin video ..."); objeknya tidak bergerak sungguhan.
         """.trimIndent()
         if (!deep) return base
         return base + """
