@@ -286,6 +286,7 @@ private fun ImkiBubble(m: Msg, onCopy: (String, String) -> Unit, busy: Boolean) 
         ) {
             Column {
                 if (m.text.isNotBlank()) MarkdownView(m.text, onCopy)
+                m.attachments.forEach { a -> ResultImage(a) }
                 if (streaming) WorkingStatus(status.ifBlank { "Lagi mikir…" }, top = m.text.isNotBlank())
             }
         }
@@ -564,3 +565,32 @@ private fun group(time: Long): String {
 private fun startOfDay(c: Calendar): Long = (c.clone() as Calendar).apply {
     set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
 }.timeInMillis
+
+
+/** Gambar hasil IMKI di chat: ketuk = buka, plus simpan & bagikan. */
+@Composable
+private fun ResultImage(a: Attachment) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val f = java.io.File(a.path)
+    if (!f.exists()) return
+    Column(Modifier.padding(top = 8.dp)) {
+        val bmp = remember(a.path) { Attachments.thumbnail(a.path, 900) }
+        if (bmp != null) androidx.compose.foundation.Image(
+            bmp.asImageBitmap(), a.name,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(CheckerBrush)
+                .clickable { id.imki.app.FileActions.open(ctx, f) },
+            contentScale = ContentScale.FillWidth
+        )
+        Row {
+            TextButton(onClick = {
+                val w = id.imki.app.FileActions.saveToDevice(ctx, f)
+                Imki.toast.tryEmit(if (w != null) "Tersimpan di $w" else "Gagal nyimpen")
+            }) { Text("Simpan") }
+            TextButton(onClick = { id.imki.app.FileActions.share(ctx, f) }) { Text("Bagikan") }
+        }
+    }
+}
+
+/** Latar kotak-kotak buat gambar transparan. */
+val CheckerBrush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF3A3A4A), Color(0xFF2A2A38)))

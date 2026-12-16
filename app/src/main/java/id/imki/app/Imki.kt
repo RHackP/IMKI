@@ -6,6 +6,8 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 enum class Mood { IDLE, LISTENING, THINKING, SPEAKING, HAPPY, CONFUSED, SLEEPY }
 
@@ -128,6 +130,12 @@ object Imki {
         c = c.copy(messages = c.messages + user, updated = System.currentTimeMillis())
         commit(c)
 
+        mediaIntent(t, attachments)?.let { mi ->
+            val reply = Msg(fromUser = false, text = "", source = "")
+            current.value = current.value.copy(messages = current.value.messages + reply)
+            runMedia(mi, reply.id, viaVoice)
+            return
+        }
         if (attachments.isEmpty()) {
             val quick = brain.local(t)
             if (quick != null) {
@@ -149,6 +157,11 @@ object Imki {
         val history = c.messages.subList(0, idx)
         val lastUser = history.lastOrNull { it.fromUser } ?: return
         stopSpeaking()
+        mediaIntent(lastUser.text, lastUser.attachments)?.let { mi ->
+            replaceMsg(msgId) { it.copy(text = "", source = "", attachments = emptyList()) }
+            runMedia(mi, msgId, false)
+            return
+        }
         if (lastUser.attachments.isEmpty()) {
             brain.local(lastUser.text)?.let { q ->
                 replaceMsg(msgId) { it.copy(text = q.text, source = q.source) }
@@ -301,6 +314,77 @@ object Imki {
             Regex("ringkas|rangkum|simpulkan").containsMatchIn(t) -> listOf("Membaca isinya…", "Ngerangkum…")
             Regex("ide|saran|rekomendasi").containsMatchIn(t) -> listOf("Nyari ide…", "Milih yang paling pas…")
             else -> listOf("Memahami pertanyaan…", "Mikir jawabannya…")
+        }
+    }
+
+    // ------------------------------------------------------------------ gambar lewat chat
+
+    private sealed class MediaIntent {
+        data class Gen(val prompt: String) : MediaIntent()
+        data class RemoveBg(val path: String) : MediaIntent()
+        data class RemoveObject(val path: String) : MediaIntent()
+    }
+
+    private val genRe = Regex(
+        "^(?:(?:tolong|imki|coba|dong|pls|please|aku mau|gua mau|gue mau|saya mau|mau) )*(?:bikin|buat|buatkan|bikinin|buatin|gambarin|gambarkan|generate|create|make|draw)(?: aku| gua| gue| saya)?(?: sebuah| satu| 1)? (?:gambar|foto|ilustrasi|lukisan|image|picture|logo|wallpaper|poster|stiker|sticker)(?: (?:tentang|dari|berupa|yang|of|soal))? (.+)$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val gambarinRe = Regex("^(?:tolong |coba )?(?:gambarin|gambarkan|draw) (.+)$", RegexOption.IGNORE_CASE)
+    private val bgRe = Regex("(hapus|buang|hilangin|hilangkan|remove|apus|ilangin)\\s+(\\w+\\s+)?(background|bg|latar)", RegexOption.IGNORE_CASE)
+    private val objRe = Regex("(hapus|buang|hilangin|hilangkan|remove|apus|ilangin)\\s+(objek|object|orang|tulisan|benda|sesuatu|barang|teks|watermark)", RegexOption.IGNORE_CASE)
+
+    private fun mediaIntent(t: String, att: List<Attachment>): MediaIntent? {
+        val img = att.firstOrNull { it.kind == "image" }
+        if (img != null) {
+            if (bgRe.containsMatchIn(t)) return MediaIntent.RemoveBg(img.path)
+            if (objRe.containsMatchIn(t)) return MediaIntent.RemoveObject(img.path)
+            return null
+        }
+        if (att.isNotEmpty()) return null
+        genRe.find(t.trim())?.let { return MediaIntent.Gen(it.groupValues[1].trim()) }
+        gambarinRe.find(t.trim())?.let { return MediaIntent.Gen(it.groupValues[1].trim()) }
+        return null
+    }
+
+    private fun runMedia(mi: MediaIntent, replyId: String, viaVoice: Boolean) {
+        busy.value = true
+        mood.value = Mood.THINKING
+        streamingId.value = replyId
+        status.value = "Siapin gambar…"
+        scope.launch {
+            val res: Pair<String, Attachment?> = try {
+                withContext(Dispatchers.IO) {
+                    when (mi) {
+                        is MediaIntent.Gen -> {
+                            val f = id.imki.app.media.ImageTools.generate(app, mi.prompt, "Bebas", "1:1") { st -> status.value = st; caption.value = st }
+                            "Taraa, ini gambarnya, ${prefs.userCall}! Ketuk gambarnya buat lihat besar, atau tekan ulangi kalau mau versi lain." to
+                                Attachment("image", f.absolutePath, f.name, "image/jpeg")
+                        }
+                        is MediaIntent.RemoveBg -> {
+                            val bmp = id.imki.app.media.ImageTools.load(mi.path) ?: throw IllegalStateException("Fotonya gak kebaca")
+                            val m = id.imki.app.media.BgRemove.mask(app, bmp) { st -> status.value = st; caption.value = st }
+                            val out = id.imki.app.media.BgRemove.compose(bmp, id.imki.app.media.BgRemove.refine(m, bmp.width, bmp.height), null)
+                            val f = id.imki.app.media.ImageTools.save(app, out, png = true)
+                            "Udah aku hapus background-nya (PNG transparan). Kalau tepinya kurang rapi, buka menu Gambar > Hapus background buat dirapiin pakai kuas." to
+                                Attachment("image", f.absolutePath, f.name, "image/png")
+                        }
+                        is MediaIntent.RemoveObject -> {
+                            withContext(Dispatchers.Main) { handleUiAction("image:object:" + mi.path) }
+                            "Aku buka editor Hapus objek ya. Coret objek yang mau dihilangin, terus tekan Hapus." to null
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                "Yah, gagal: ${e.message ?: "coba lagi sebentar ya"}" to null
+            }
+            replaceMsg(replyId) { it.copy(text = res.first, source = if (res.second != null) "Gambar IMKI" else "IMKI", attachments = listOfNotNull(res.second)) }
+            store.save(current.value)
+            streamingId.value = ""
+            status.value = ""
+            busy.value = false
+            mood.value = if (res.second != null) Mood.HAPPY else Mood.IDLE
+            caption.value = res.first.take(140)
+            if (prefs.voiceReply || viaVoice) speak(res.first, false)
         }
     }
 
