@@ -28,17 +28,21 @@ class CloudAi(private val prefs: Prefs) {
         history: List<Msg>,
         deep: Boolean = false,
         onChunk: ((String) -> Unit)? = null,
+        feature: String = Prefs.FEATURE_CHAT,
     ): AiReply {
         val errors = mutableListOf<String>()
         val rKey = prefs.rewindKey
-        fun tryRewind(): AiReply? {
+        fun tryRewind(model: String): AiReply? {
             if (rKey.isBlank()) return null
             return try {
-                AiReply(openAiChat(Rewind.BASE + "/chat/completions", rKey, prefs.rewindModel, system, history, deep, onChunk, "Rewind"), "Rewind")
+                AiReply(openAiChat(Rewind.BASE + "/chat/completions", rKey, model, system, history, deep, onChunk, "Rewind"), "Rewind")
             } catch (e: AiException) { errors += "Rewind: ${e.message}"; null }
         }
-        if (prefs.rewindChatFirst) tryRewind()?.let { return it }
         val gKey = prefs.effectiveGeminiKey
+        // foto/PDF cuma kebaca sama Gemini, jadi kalau ada lampiran begitu, Gemini duluan
+        val needsVision = history.lastOrNull { it.fromUser }?.attachments?.any { it.kind != "text" } == true && gKey.isNotBlank()
+        val rewindFirst = prefs.rewindFor(feature) && !needsVision
+        if (rewindFirst) tryRewind(prefs.rewindModelFor(feature))?.let { return it }
         if (gKey.isNotBlank()) {
             for (model in listOf(prefs.geminiModel, Prefs.FALLBACK_GEMINI_MODEL).distinct()) {
                 try {
@@ -60,7 +64,7 @@ class CloudAi(private val prefs: Prefs) {
                 }
             }
         }
-        if (!prefs.rewindChatFirst) tryRewind()?.let { return it }
+        if (!rewindFirst) tryRewind(prefs.rewindModelFor(feature))?.let { return it }
         if (errors.isEmpty()) throw AiException("Belum ada API key. Isi dulu di Pengaturan.")
         throw AiException(errors.distinct().joinToString("\n"))
     }
@@ -165,24 +169,36 @@ class CloudAi(private val prefs: Prefs) {
             }
             messages.put(JSONObject().put("role", if (m.fromUser) "user" else "assistant").put("content", content))
         }
-        val body = JSONObject()
+        val full = JSONObject()
             .put("model", model)
             .put("messages", messages)
             .put("temperature", if (deep) 0.3 else 0.7)
-            .put("max_completion_tokens", 8192)
+            .put(if (who == "Groq") "max_completion_tokens" else "max_tokens", if (deep) 12000 else 8192)
             .put("stream", true)
-        if (who == "Groq" && model.startsWith("openai/gpt-oss")) body.put("reasoning_effort", if (deep) "high" else "low")
+        if (who == "Groq" && model.startsWith("openai/gpt-oss")) full.put("reasoning_effort", if (deep) "high" else "low")
+        // sebagian model nolak temperature/max_tokens -> coba lagi versi polos
+        val plain = JSONObject().put("model", model).put("messages", messages).put("stream", true)
         val out = StringBuilder()
-        try {
-            stream(url, body.toString(), mapOf("Authorization" to "Bearer $key")) { json ->
-                val t = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content", "") ?: ""
-                if (t.isNotEmpty()) {
-                    out.append(t); onChunk?.invoke(t)
+        var lastError: String? = null
+        for (body in if (who == "Groq") listOf(full) else listOf(full, plain)) {
+            try {
+                stream(url, body.toString(), mapOf("Authorization" to "Bearer $key")) { json ->
+                    val t = json.optJSONArray("choices")?.optJSONObject(0)?.let { c ->
+                        c.optJSONObject("delta")?.optString("content", "")?.takeIf { it.isNotEmpty() && it != "null" }
+                            ?: c.optJSONObject("message")?.optString("content", "")?.takeIf { it != "null" }
+                    } ?: ""
+                    if (t.isNotEmpty()) {
+                        out.append(t); onChunk?.invoke(t)
+                    }
                 }
+                lastError = null
+                break
+            } catch (e: BadRequest) {
+                lastError = e.message
+                if (out.isNotEmpty()) break
             }
-        } catch (e: BadRequest) {
-            throw AiException("permintaan ditolak (${e.message})")
         }
+        if (lastError != null && out.isEmpty()) throw AiException("permintaan ditolak ($lastError)")
         return out.toString().replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
             .ifBlank { throw AiException("jawaban kosong") }
     }

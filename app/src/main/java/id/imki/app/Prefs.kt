@@ -44,6 +44,29 @@ class Prefs(context: Context) {
     var rewindVideo: Boolean
         get() = bool("rewind_video", false)
         set(v) = put("rewind_video", v)
+    var rewindStudent: Boolean
+        get() = bool("rewind_student", true)
+        set(v) = put("rewind_student", v)
+    /** Saklar utama: semua fitur (chat, Mahasiswa, gambar, video) pakai Rewind duluan. */
+    var rewindAll: Boolean
+        get() = bool("rewind_all", true)
+        set(v) = put("rewind_all", v)
+    /** Model khusus Mahasiswa (kosong = sama kayak model chat). */
+    var rewindStudentModel: String
+        get() = sp.getString("rewind_student_model", "") ?: ""
+        set(v) = put("rewind_student_model", v)
+
+    /** Fitur ini pakai Rewind duluan? [feature]: chat, student, image, video. */
+    fun rewindFor(feature: String): Boolean = rewindKey.isNotBlank() && (rewindAll || when (feature) {
+        FEATURE_CHAT -> rewindChatFirst
+        FEATURE_STUDENT -> rewindStudent
+        FEATURE_IMAGE -> rewindImages
+        FEATURE_VIDEO -> rewindVideo
+        else -> false
+    })
+
+    fun rewindModelFor(feature: String): String =
+        if (feature == FEATURE_STUDENT) rewindStudentModel.ifBlank { rewindModel } else rewindModel
 
     /** Cara IMKI manggil pengguna. */
     var userCall: String
@@ -138,6 +161,11 @@ class Prefs(context: Context) {
         const val DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
         const val FALLBACK_GROQ_MODEL = "llama-3.3-70b-versatile"
         const val DEFAULT_REWIND_MODEL = "qwen/qwen3.5-9b"
+
+        const val FEATURE_CHAT = "chat"
+        const val FEATURE_STUDENT = "student"
+        const val FEATURE_IMAGE = "image"
+        const val FEATURE_VIDEO = "video"
     }
 }
 

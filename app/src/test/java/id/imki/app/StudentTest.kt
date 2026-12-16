@@ -24,6 +24,12 @@ class StudentTest {
         assertTrue(Citation.format("IEEE", used[0], 1).startsWith("[1] J. A. Smith, M. Lee, and T. Ray, \"Digital literacy"))
     }
 
+    @Test fun commaCitation() {
+        val (t, used) = Citation.apply("IEEE", listOf("A [R1, R2]. B [R2; R9]. C [R7]."), refs)
+        assertEquals("A [1, 2]. B [2]. C.", t[0])
+        assertEquals(2, used.size)
+    }
+
     @Test fun openAlexParse() {
         val json = """{"results":[{"title":"Hello <i>World</i> study","publication_year":2022,
           "authorships":[{"author":{"display_name":"Rina Putri"}}],

@@ -33,7 +33,6 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.google.common.collect.ImmutableList
 import id.imki.app.CloudAi
-import id.imki.app.ImageGen
 import id.imki.app.Imki
 import id.imki.app.Msg
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -59,11 +58,11 @@ object VideoGen {
     fun plan(idea: String, scenes: Int, style: String, captions: Boolean): List<Scene> {
         val suffix = ImageTools.STYLES[style].orEmpty()
         if (Imki.prefs.hasCloudKey) runCatching {
-            val r = CloudAi(Imki.prefs).ask(
+            val r = CloudAi(Imki.prefs).ask(feature = id.imki.app.Prefs.FEATURE_VIDEO, system =
                 "You plan short videos made of still AI images. Reply ONLY JSON: {\"scenes\":[{\"prompt\":\"...\",\"caption\":\"...\"}]}. " +
                     "Each prompt: English, max 45 words, same main subject/character and consistent look across scenes, describe shot type, setting, lighting. No text in image. " +
                     "Caption: very short (max 7 words) in the user's language, or empty.",
-                listOf(Msg(fromUser = true, text = "Idea: $idea\nScenes: $scenes\nStyle: ${suffix.ifBlank { "any" }}\nCaptions: ${if (captions) "yes" else "no"}")),
+                history = listOf(Msg(fromUser = true, text = "Idea: $idea\nScenes: $scenes\nStyle: ${suffix.ifBlank { "any" }}\nCaptions: ${if (captions) "yes" else "no"}")),
             )
             val t = r.text.replace(Regex("```(json)?"), "")
             val o = JSONObject(t.substring(t.indexOf('{'), t.lastIndexOf('}') + 1))
@@ -168,7 +167,7 @@ object VideoGen {
         onStatus: (String) -> Unit, onProgress: (Float) -> Unit,
     ): File {
         val prefs = Imki.prefs
-        if (prefs.rewindKey.isNotBlank() && prefs.rewindVideo) {
+        if (prefs.rewindFor(id.imki.app.Prefs.FEATURE_VIDEO)) {
             onStatus("Minta Rewind bikin video AI…"); onProgress(0.05f)
             val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
@@ -190,9 +189,7 @@ object VideoGen {
         scenes.forEachIndexed { i, s ->
             onStatus("Ngegambar adegan ${i + 1} dari $n…")
             val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                ImageGen.generate(s.prompt, ImageTools.newFile(context, "jpg"), gw, gh, seed = 1000 + i * 7919) { wait ->
-                    onStatus("Adegan ${i + 1} dari $n: antre layanan gambar gratis $wait dtk…")
-                }
+                ImageTools.draw(s.prompt, gw, gh, ImageTools.newFile(context, "jpg"), { st -> onStatus("Adegan ${i + 1} dari $n: $st") }, seed = 1000 + i * 7919)
             }
             imgs += f
             onProgress(0.05f + 0.75f * (i + 1) / n)

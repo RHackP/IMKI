@@ -456,19 +456,35 @@ private fun RewindSection(toast: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf(p.rewindKey) }
     var model by remember { mutableStateOf(p.rewindModel) }
+    var studentModel by remember { mutableStateOf(p.rewindStudentModel) }
     var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var all by remember { mutableStateOf(p.rewindAll) }
     var chatFirst by remember { mutableStateOf(p.rewindChatFirst) }
+    var student by remember { mutableStateOf(p.rewindStudent) }
     var images by remember { mutableStateOf(p.rewindImages) }
     var video by remember { mutableStateOf(p.rewindVideo) }
     var imgModel by remember { mutableStateOf(p.rewindImageModel) }
     var busy by remember { mutableStateOf(false) }
     var showAll by remember { mutableStateOf(false) }
+    var pickFor by remember { mutableStateOf("chat") }
     Section("Rewind AI (opsional)") {
-        Text("Pakai token akun Rewind lu buat ngobrol, gambar, dan video AI yang gerak beneran. Key cuma disimpan di HP ini, gak ikut di APK buat temen.",
+        Text("Pakai token akun Rewind lu buat ngobrol, tugas Mahasiswa, gambar, dan video AI yang gerak beneran. Key cuma disimpan di HP ini, gak ikut di APK buat temen.",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         KeyField("Rewind API key (sk-rewind-…)", key) { key = it; p.rewindKey = it }
         if (key.isNotBlank()) {
-            OutlinedTextField(model, { model = it; p.rewindModel = it }, label = { Text("Model chat Rewind") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            SwitchRow("Pakai Rewind buat semua fitur", "Chat, Mahasiswa, gambar, dan video pakai Rewind duluan. Kalau Rewind gagal/token habis, otomatis balik ke Gemini/Groq/gratisan", all) { all = it; p.rewindAll = it }
+            if (!all) {
+                Text("Pilih fitur yang pakai Rewind:", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                SwitchRow("Chat", "Kalau mati, Rewind cuma jadi cadangan pas Gemini/Groq gagal", chatFirst) { chatFirst = it; p.rewindChatFirst = it }
+                SwitchRow("Mahasiswa (makalah, skripsi, PPT, dll.)", "Nulis, cek ulang tiap bab, dan nyusun slide", student) { student = it; p.rewindStudent = it }
+                SwitchRow("Gambar", "Bikin gambar, gambar slide PPT, dan adegan video", images) { images = it; p.rewindImages = it }
+                SwitchRow("Video AI gerak beneran", "Makan token lumayan banyak per video. Kalau gagal, balik ke video animasi gratis", video) { video = it; p.rewindVideo = it }
+            }
+            OutlinedTextField(model, { model = it; p.rewindModel = it }, label = { Text("Model Rewind buat chat") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(studentModel, { studentModel = it; p.rewindStudentModel = it }, label = { Text("Model Rewind buat Mahasiswa") },
+                placeholder = { Text("kosong = sama kayak chat") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text("Tips: buat Mahasiswa pilih model yang lebih pinter (misal Claude/GPT/Gemini Pro) biar tulisan & slide lebih bagus. Makan token lebih banyak.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy, onClick = {
                     busy = true
@@ -481,23 +497,29 @@ private fun RewindSection(toast: (String) -> Unit) {
                 }) { Text(if (busy) "Ngecek…" else "Cek key & daftar model") }
             }
             if (models.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(pickFor == "chat", { pickFor = "chat" }, label = { Text("Pilih buat chat", fontSize = 12.sp) })
+                    FilterChip(pickFor == "student", { pickFor = "student" }, label = { Text("Pilih buat Mahasiswa", fontSize = 12.sp) })
+                }
+                val current = if (pickFor == "chat") model else studentModel
+                fun choose(m: String) { if (pickFor == "chat") { model = m; p.rewindModel = m } else { studentModel = m; p.rewindStudentModel = m } }
                 val shown = if (showAll) models else models.take(12)
                 shown.forEach { m ->
-                    Row(Modifier.fillMaxWidth().clickable { model = m; p.rewindModel = m }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(m == model, { model = m; p.rewindModel = m })
+                    Row(Modifier.fillMaxWidth().clickable { choose(m) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(m == current, { choose(m) })
                         Text(m, fontSize = 13.sp)
                     }
                 }
                 if (models.size > 12) TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Ringkas" else "Lihat semua (${models.size})") }
             }
-            SwitchRow("Ngobrol pakai Rewind duluan", "Kalau mati, Rewind cuma jadi cadangan pas Gemini/Groq gagal", chatFirst) { chatFirst = it; p.rewindChatFirst = it }
-            SwitchRow("Bikin gambar pakai Rewind", "Kalau gagal, otomatis balik ke layanan gratis", images) { images = it; p.rewindImages = it }
-            if (images) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("black-forest-labs/flux.2-klein-4b" to "Flux Klein (hemat)", "black-forest-labs/flux.2-pro" to "Flux Pro (bagus)").forEach { (id, l) ->
-                    FilterChip(imgModel == id, { imgModel = id; p.rewindImageModel = id }, label = { Text(l, fontSize = 12.sp) })
+            if (all || images) {
+                Text("Model gambar", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("black-forest-labs/flux.2-klein-4b" to "Flux Klein (hemat)", "black-forest-labs/flux.2-pro" to "Flux Pro (bagus)").forEach { (id, l) ->
+                        FilterChip(imgModel == id, { imgModel = id; p.rewindImageModel = id }, label = { Text(l, fontSize = 12.sp) })
+                    }
                 }
             }
-            SwitchRow("Video AI gerak beneran pakai Rewind", "Makan token lumayan banyak per video. Kalau gagal, balik ke video animasi gratis", video) { video = it; p.rewindVideo = it }
         }
     }
 }

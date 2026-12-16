@@ -3,9 +3,9 @@ package id.imki.app.student
 import android.content.Context
 import id.imki.app.Attachment
 import id.imki.app.CloudAi
-import id.imki.app.ImageGen
 import id.imki.app.Msg
 import id.imki.app.Prefs
+import id.imki.app.media.ImageTools
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -29,6 +29,12 @@ data class StudentRequest(
     val guideline: List<Attachment> = emptyList(),
     /** Pakai format dari pedoman kalau AI nemu. */
     val useGuidelineFormat: Boolean = true,
+    /** Tema PPT (nama [DeckTheme]); kosong = dipilihin AI sesuai topik. */
+    val deckTheme: String = "",
+    /** Slide agenda/daftar isi setelah judul. */
+    val pptAgenda: Boolean = true,
+    /** Tiap bab dicek ulang & diperbaiki AI (lebih bagus, lebih lama). */
+    val review: Boolean = true,
 )
 
 data class SectionScore(val heading: String, val score: AiDetect.Score)
@@ -141,6 +147,12 @@ class StudentWriter(private val context: Context, private val prefs: Prefs) {
                 count = c
             }
             written[i] = cleanSection(text, s)
+            if (req.review && !s.late && s.cite) {
+                onStatus("Cek ulang ${shortLabel(s.heading)}…"); onProgress(0.15f + 0.65f * (n + 0.6f) / plan.size)
+                runCatching { review(req, title, s, written[i], refs) }
+                    .onSuccess { written[i] = it }
+                    .onFailure { notes += "${shortLabel(s.heading)} gak sempat dicek ulang (${it.message?.take(80)})." }
+            }
             onProgress(0.15f + 0.65f * (n + 1) / plan.size)
         }
 
@@ -192,9 +204,9 @@ class StudentWriter(private val context: Context, private val prefs: Prefs) {
 
     private fun ask(system: String, user: String, deep: Boolean = false, attachments: List<Attachment> = emptyList(), onText: ((String) -> Unit)? = null): String {
         val sb = StringBuilder()
-        val r = ai.ask(system, listOf(Msg(fromUser = true, text = user, attachments = attachments)), deep) { c ->
+        val r = ai.ask(system, listOf(Msg(fromUser = true, text = user, attachments = attachments)), deep, { c ->
             sb.append(c); onText?.invoke(sb.toString())
-        }
+        }, Prefs.FEATURE_STUDENT)
         return r.text
     }
 
@@ -302,6 +314,34 @@ ${if (written.isNotBlank()) "\nIsi dokumen yang sudah ditulis:\n$written" else "
 """.trim()
     }
 
+    /** Baca ulang satu bagian kayak dosen penguji: buang klaim/sitasi yang gak didukung, rapihin alur & bahasa. */
+    private fun review(req: StudentRequest, title: String, s: TSec, text: String, refs: List<Ref>): String {
+        val refText = if (refs.isEmpty()) "(tidak ada — hapus semua [R#])" else refs.mapIndexed { i, r ->
+            "R${i + 1}: ${r.authors.take(2).joinToString(", ")} (${r.year}). ${r.title}." + if (r.abstract.isNotBlank()) " Abstrak: ${r.abstract.take(400)}" else ""
+        }.joinToString("\n")
+        val prompt = """
+Periksa lalu perbaiki draf bagian "${s.heading.replace("\n", " ")}" dari ${req.type.label} berjudul "$title".
+Yang dicek:
+1. Isi: perbaiki atau hapus klaim yang keliru, terlalu umum, atau tidak didukung. JANGAN menambah angka, data, kutipan, nama tokoh, atau sumber baru.
+2. Sitasi: [R#] hanya untuk kalimat yang memang sesuai isi sumber di daftar. Hapus [R#] yang tidak cocok. Jangan membuat nomor di luar daftar.
+3. Kelengkapan: ${if (s.subs.isNotEmpty()) "subbab ${s.subs.joinToString("; ")} harus ada dan isinya menjawab judul subbabnya" else "isi menjawab judul bagian"}.
+4. Alur & bahasa: logis antarparagraf, tidak mengulang, kalimat efektif, ${lang(req)}, hindari frasa klise.
+5. Pertahankan format markdown (### subbab, tabel, placeholder [ … ]) dan panjang kurang lebih sama.
+Balas HANYA teks bagian yang sudah diperbaiki, tanpa komentar atau penjelasan.
+
+Daftar sumber:
+$refText
+
+Draf:
+$text
+""".trim()
+        val revised = cleanSection(ask("Kamu dosen penguji yang teliti sekaligus editor bahasa akademik.", prompt, deep = true), s)
+        val before = Regex("\\s+").split(text).size
+        val after = Regex("\\s+").split(revised).size
+        // jaga-jaga: kalau hasil revisi kepotong/kebanyakan dibuang, pakai draf awal
+        return if (after < before * 0.6 || revised.isBlank()) text else revised
+    }
+
     private fun cleanSection(text: String, s: TSec): String {
         var t = text.trim().replace(Regex("^```(markdown)?\\s*|```$"), "").trim()
         // buang judul bab yang ikut ditulis AI
@@ -329,50 +369,86 @@ ${if (written.isNotBlank()) "\nIsi dokumen yang sudah ditulis:\n$written" else "
         onStatus: (String) -> Unit, onProgress: (Float) -> Unit, dir: File, style: String,
     ): Pair<Deck, List<String>> {
         val notes = mutableListOf<String>()
-        onStatus("Nyusun isi slide…")
+        onStatus("Ngerancang slide…")
         val n = req.slides.coerceIn(4, 25)
-        val refText = refs.mapIndexed { i, r -> "R${i + 1}: ${r.authors.firstOrNull().orEmpty()} (${r.year}). ${r.title}." + if (r.abstract.isNotBlank()) " Abstrak: ${r.abstract.take(300)}" else "" }.joinToString("\n")
+        val rewindImg = prefs.rewindFor(Prefs.FEATURE_IMAGE)
+        val imgBudget = when { !req.pptImages -> 0; rewindImg -> 6; else -> 3 } // termasuk gambar sampul
+        val slideImgs = (imgBudget - 1).coerceAtLeast(0)
+        val refText = refs.mapIndexed { i, r -> "R${i + 1}: ${r.authors.firstOrNull().orEmpty()} (${r.year}). ${r.title}." + if (r.abstract.isNotBlank()) " Abstrak: ${r.abstract.take(350)}" else "" }.joinToString("\n")
+        val themes = DeckTheme.ALL.joinToString("|") { it.name }
         val prompt = """
-Buat isi presentasi ${n} slide (tidak termasuk slide judul & penutup) tentang: $title
-Topik/catatan: ${req.topic}${if (req.notes.isNotBlank()) " — ${req.notes}" else ""}
+Rancang presentasi $n slide isi (slide judul, agenda, dan penutup dibuat otomatis, JANGAN dibuat) tentang: $title
+Topik/catatan mahasiswa: ${req.topic}${if (req.notes.isNotBlank()) " — ${req.notes}" else ""}
 Bahasa: ${lang(req)}
-${if (source != null) "Ringkas dari dokumen ini:\n${source.take(9000)}" else "Kerangka:\n$outline"}
+${if (source != null) "Ringkas dari dokumen ini:\n${source.take(12000)}" else "Kerangka:\n$outline"}
 
-Sumber asli (sitasi pakai [R#] di akhir poin bila sesuai, jangan mengarang sumber):
-${refText.ifBlank { "(tidak ada)" }}
+Sumber asli (sitasi pakai [R#] di akhir poin/body yang memakai isi sumber; jangan mengarang sumber):
+${refText.ifBlank { "(tidak ada — jangan pakai [R#])" }}
 
-Aturan desain minimalis: tiap slide maks 5 poin, tiap poin maks 14 kata, padat dan jelas. Pakai tabel di 1-2 slide yang memang cocok (maks 5 baris x 4 kolom). Pilih 3 slide yang cocok diberi gambar ilustrasi, isi "image" dengan deskripsi gambar dalam bahasa Inggris (gaya: clean minimal flat illustration, no text). Slide lain "image":"".
-Balas HANYA JSON: {"subtitle":"...","slides":[{"title":"...","bullets":["..."],"table":[["header",".."],["..",".."]] atau null,"image":"","notes":"catatan pembicara 2-3 kalimat"}]}
+Jenis slide ("kind"):
+- "section": pembatas bagian besar. "title" maks 4 kata, "subtitle" 1 kalimat pengantar. ${if (n >= 8) "Pakai 2-4 kali untuk membagi presentasi (misal Pendahuluan, Pembahasan, Penutup)." else "Boleh tidak dipakai."}
+- "bullets": 3-5 poin di "bullets", tiap poin maks 16 kata.
+- "cards": 3-4 konsep/jenis/faktor yang setara. "items": [{"title":"maks 4 kata","body":"1 kalimat maks 18 kata"}].
+- "process": 3-5 langkah/tahapan berurutan. "items" seperti cards, body maks 12 kata.
+- "comparison": membandingkan 2 hal. "items": 2 item, "body" berisi 3-4 poin singkat dipisah \n.
+- "stat": 2-4 angka penting. "items": [{"title":"angka singkat, misal 64%","body":"arti angka maks 10 kata"}], "bullets": ["Sumber: ..."]. HANYA kalau angkanya tertulis di dokumen/abstrak di atas. Jangan mengarang angka.
+- "table": data terstruktur. "table": baris pertama header, maks 6 baris x 4 kolom, sel singkat. "bullets": opsional 1 kalimat pengantar.
+- "quote": 1 kalimat kunci/pesan utama. "items": [{"title":"kalimatnya","body":"sumber atau kosong"}]. Kutipan tokoh hanya kalau persis ada di sumber.
+- "image": slide visual, gambar besar + 2-3 poin singkat di "bullets". Wajib isi "image".
+
+Aturan:
+1. Variasikan: minimal 4 jenis berbeda, jangan lebih dari 2 slide "bullets" berturut-turut.
+2. Isi padat, akurat, sesuai level mahasiswa, tanpa basa-basi. Judul slide spesifik (bukan "Poin 1").
+3. "image": deskripsi ilustrasi dalam bahasa Inggris (subjek konkret, tanpa tulisan/huruf). Isi di ${if (slideImgs > 0) "$slideImgs slide (jenis bullets atau image) yang paling cocok" else "0 slide"}; lainnya "".
+4. "notes": catatan pembicara 3-4 kalimat dengan bahasa lisan yang natural, menjelaskan isi slide.
+5. Slide terakhir: kesimpulan/ringkasan.
+6. "theme": pilih yang paling cocok dengan topik: $themes.
+7. "cover_image": deskripsi ilustrasi sampul dalam bahasa Inggris (tanpa tulisan).
+
+Balas HANYA JSON valid:
+{"subtitle":"...","theme":"...","cover_image":"...","slides":[{"kind":"...","title":"...","subtitle":"","bullets":[],"items":[],"table":null,"image":"","notes":"..."}]}
 """.trim()
-        val o = json(ask("Kamu desainer presentasi akademik yang rapi dan minimalis.", prompt, deep = false))
+        val sys = "Kamu desainer presentasi akademik yang rapi, modern, dan paham isi materi. Kamu menyusun alur cerita slide yang jelas."
+        val o = runCatching { json(ask(sys, prompt, deep = true)) }.getOrElse {
+            onStatus("Ngerancang ulang slide…")
+            json(ask(sys, prompt + "\n\nPENTING: balas JSON valid saja, tanpa teks lain.", deep = false))
+        }
+        onProgress(if (source == null) 0.55f else 0.93f)
         val arr = o.optJSONArray("slides") ?: JSONArray()
-        val raw = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-        // sitasi di poin
-        val allText = raw.map { s -> (0 until (s.optJSONArray("bullets")?.length() ?: 0)).joinToString("\n") { s.optJSONArray("bullets")!!.optString(it) } }
-        val (citedBullets, used) = Citation.apply(style, allText, refs)
-        var imgCount = 0
-        val slides = raw.mapIndexed { i, s ->
-            val bullets = citedBullets[i].split("\n").filter { it.isNotBlank() }
-            val table = s.optJSONArray("table")?.let { t ->
-                (0 until t.length()).mapNotNull { r -> t.optJSONArray(r)?.let { row -> (0 until row.length()).map { row.optString(it) } } }
-            }?.takeIf { it.size >= 2 }
-            var img: String? = null
-            val ip = s.optString("image")
-            if (req.pptImages && ip.isNotBlank() && table == null && imgCount < 3) {
-                imgCount++
-                onStatus("Bikin gambar slide ${i + 2}…")
-                img = runCatching {
-                    ImageGen.generate(
-                        "$ip, clean minimal flat illustration, soft purple and white palette, no text",
-                        File(dir, "img_$i.jpg"), 768, 576,
-                    ) { w -> onStatus("Bikin gambar slide ${i + 2}… (antre $w dtk)") }.absolutePath
-                }.getOrElse { notes += "Gambar slide ${i + 2} gagal dibuat: ${it.message}"; null }
-            }
-            Slide(s.optString("title"), bullets, table, img, s.optString("notes"))
+        val corpus = (source.orEmpty() + "\n" + refs.joinToString("\n") { it.title + " " + it.abstract }).lowercase()
+
+        val (raws, used) = DeckPlan.parse(arr, corpus, style, refs, notes)
+        if (raws.isEmpty()) throw IllegalStateException("AI gak ngasih rancangan slide yang valid, coba lagi.")
+
+        // 3. gambar: sampul dulu, lalu slide yang minta gambar
+        val th = req.deckTheme.takeIf { it.isNotBlank() }?.let { DeckTheme.byName(it) } ?: DeckTheme.byName(o.optString("theme"))
+        val palette = when (th.name) {
+            "Biru Laut" -> "blue and teal"; "Hijau Alam" -> "green and lime"; "Jingga Hangat" -> "warm orange and amber"
+            "Merah Marun" -> "maroon and gold"; "Monokrom" -> "black, white and soft grey"; else -> "soft purple and cyan"
+        }
+        val look = "clean modern flat illustration, minimal, soft lighting, $palette palette, no text, no letters, no watermark"
+        val wanted = raws.indices.filter { raws[it].image.isNotBlank() && raws[it].kind in setOf("bullets", "image") }.take(slideImgs)
+        val jobs = imgBudget.coerceAtMost(wanted.size + 1)
+        var done = 0
+        fun drawImg(desc: String, w: Int, h: Int, name: String, label: String): String? = runCatching {
+            onStatus("Bikin gambar $label…")
+            ImageTools.draw("$desc, $look", w, h, File(dir, name), { st -> onStatus("Gambar $label: $st") }).absolutePath
+        }.getOrElse { notes += "Gambar $label gagal dibuat: ${it.message}"; null }.also {
+            done++; onProgress((if (source == null) 0.55f else 0.93f) + (if (source == null) 0.4f else 0.05f) * done / jobs.coerceAtLeast(1))
+        }
+        val cover = if (imgBudget > 0) drawImg(o.optString("cover_image").ifBlank { title }, 768, 1024, "cover.jpg", "sampul") else null
+        val imgs = wanted.associateWith { i -> drawImg(raws[i].image, 1024, 1024, "img_$i.jpg", "slide ${i + 1}") }
+        raws.forEachIndexed { i, r -> if (r.kind == "image" && imgs[i] == null) r.kind = "bullets" }
+
+        // 4. jadi slide
+        val clean = Regex("\\s*\\[R[\\d,;\\sR]*]")
+        val slides = raws.mapIndexed { i, r ->
+            Slide(r.title, r.bullets, r.table, imgs[i], r.notes.replace(clean, ""), r.kind, r.items, r.subtitle)
         }.toMutableList()
         if (used.isNotEmpty()) {
-            Citation.formatAll(style, used).chunked(5).forEachIndexed { i, part ->
-                slides += Slide(if (i == 0) "Daftar Pustaka" else "Daftar Pustaka (lanjutan)", part)
+            Citation.formatAll(style, used).chunked(6).forEachIndexed { i, part ->
+                slides += Slide(if (i == 0) "Daftar Pustaka" else "Daftar Pustaka (lanjutan)", part, kind = "references",
+                    notes = "Sebutkan bahwa semua sumber di presentasi ini bisa dicek di daftar pustaka.")
             }
         }
         onProgress(0.97f)
@@ -381,7 +457,7 @@ Balas HANYA JSON: {"subtitle":"...","slides":[{"title":"...","bullets":["..."],"
         }
         val subtitle = listOf(sub, req.cover.authors.joinToString(", ").takeIf { it.isNotBlank() && it !in sub }, req.cover.institution.takeIf { it.isNotBlank() })
             .filterNotNull().filter { it.isNotBlank() }.joinToString("\n")
-        return Deck(title, subtitle, slides) to notes
+        return Deck(title, subtitle, slides, th, req.pptAgenda, cover) to notes
     }
 
     // ---------------------------------------------------------------- simpan & riwayat
@@ -485,5 +561,60 @@ Balas HANYA JSON: {"subtitle":"...","slides":[{"title":"...","bullets":["..."],"
                 TSec(h("Penutup", "Closing"), flexible = true),
             )
         }
+    }
+}
+
+/** Satu slide hasil rancangan AI (sebelum dikasih gambar). */
+internal data class PlannedSlide(
+    var kind: String, val title: String, val subtitle: String, var bullets: List<String>, var items: List<SlideItem>,
+    val table: List<List<String>>?, val image: String, val notes: String,
+)
+
+/** Baca & rapihin rancangan slide dari AI: jenis slide dicek, angka dicek ke sumber, [R#] jadi sitasi. */
+internal object DeckPlan {
+    fun parse(arr: JSONArray, corpus: String, style: String, refs: List<Ref>, notes: MutableList<String>): Pair<List<PlannedSlide>, List<Ref>> {
+        fun strings(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotBlank() && it != "null" }
+        fun itemsOf(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
+            when (val v = a.opt(i)) {
+                is JSONObject -> SlideItem(v.optString("title").trim(), v.optString("body").trim().replace("\\n", "\n"))
+                is String -> SlideItem(v.trim())
+                else -> null
+            }
+        }.filter { it.title.isNotBlank() || it.body.isNotBlank() }
+
+        // 1. baca & rapihin rancangan
+        val kinds = setOf("section", "bullets", "cards", "process", "comparison", "stat", "table", "quote", "image")
+        val raws = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.mapNotNull { j ->
+            val table = j.optJSONArray("table")?.let { t ->
+                (0 until t.length()).mapNotNull { r -> t.optJSONArray(r)?.let { row -> (0 until row.length()).map { row.optString(it).trim() } } }
+            }?.takeIf { it.size >= 2 }
+            val r = PlannedSlide(j.optString("kind").lowercase().trim().takeIf { it in kinds } ?: "bullets", j.optString("title").trim(), j.optString("subtitle").trim(),
+                strings(j.optJSONArray("bullets")), itemsOf(j.optJSONArray("items")), table, j.optString("image").trim(), j.optString("notes").trim())
+            when (r.kind) {
+                "stat" -> {
+                    // angka harus ada di dokumen/sumber, kalau gak ada dibuang (biar gak ngarang data)
+                    r.items = r.items.filter { it -> Regex("\\d+(?:[.,]\\d+)?").find(it.title)?.value?.let { num -> num in corpus } == true }
+                    if (r.items.size < 2) { notes += "Slide angka \"${r.title}\" dibuang karena angkanya gak ketemu di sumber."; return@mapNotNull null }
+                }
+                "cards", "process" -> if (r.items.size < 2) { r.bullets = r.bullets.ifEmpty { r.items.map { listOf(it.title, it.body).filter { s -> s.isNotBlank() }.joinToString(": ") } }; r.kind = "bullets" }
+                "comparison" -> if (r.items.size < 2) { r.bullets = r.bullets.ifEmpty { r.items.map { it.title + ": " + it.body } }; r.kind = "bullets" }
+                "table" -> if (table == null) r.kind = "bullets"
+                "quote" -> if (r.items.isEmpty() && r.bullets.isEmpty()) r.kind = "bullets"
+            }
+            if (r.kind in setOf("bullets", "image") && r.bullets.isEmpty()) r.bullets = r.items.map { listOf(it.title, it.body).filter { x -> x.isNotBlank() }.joinToString(": ") }
+        if (r.kind == "bullets" && r.bullets.isEmpty()) return@mapNotNull null
+            r
+        }
+
+        // 2. sitasi [R#] di semua teks slide
+        val pieces = mutableListOf<String>()
+        raws.forEach { r -> pieces += r.bullets; r.items.forEach { pieces += it.title; pieces += it.body } }
+        val (cited, used) = Citation.apply(style, pieces, refs)
+        var k = 0
+        raws.forEach { r ->
+            r.bullets = r.bullets.map { cited[k++] }
+            r.items = r.items.map { SlideItem(cited[k++], cited[k++]) }
+        }
+        return raws to used
     }
 }

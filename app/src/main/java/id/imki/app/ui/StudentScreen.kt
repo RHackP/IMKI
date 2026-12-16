@@ -82,6 +82,7 @@ import id.imki.app.student.Citation
 import id.imki.app.student.CoverInfo
 import id.imki.app.student.DocFormat
 import id.imki.app.student.DocType
+import id.imki.app.student.DeckTheme
 import id.imki.app.student.StudentJob
 import id.imki.app.student.StudentRequest
 import id.imki.app.student.StudentResult
@@ -155,6 +156,7 @@ private fun <T> Chips(items: List<T>, selected: (T) -> Boolean, label: (T) -> St
 
 // ------------------------------------------------------------------ form
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Form(toast: (String) -> Unit) {
     val ctx = LocalContext.current
@@ -167,6 +169,10 @@ private fun Form(toast: (String) -> Unit) {
     var english by remember { mutableStateOf(false) }
     val outputs = remember { mutableStateListOf(*sp.getString("outputs", "docx")!!.split(",").filter { it.isNotBlank() }.toTypedArray()) }
     var pptImages by remember { mutableStateOf(sp.getBoolean("pptImages", true)) }
+    var deckTheme by remember { mutableStateOf(sp.getString("deckTheme", "")!!) }
+    var agenda by remember { mutableStateOf(sp.getBoolean("agenda", true)) }
+    var review by remember { mutableStateOf(sp.getBoolean("review", true)) }
+    val rewindImg = remember { Imki.prefs.rewindFor(id.imki.app.Prefs.FEATURE_IMAGE) }
     var citation by remember { mutableStateOf(sp.getString("citation", "APA")!!) }
     var font by remember { mutableStateOf(sp.getString("font", "Times New Roman")!!) }
     var size by remember { mutableIntStateOf(sp.getInt("size", 12)) }
@@ -204,7 +210,8 @@ private fun Form(toast: (String) -> Unit) {
         if (type == DocType.PPT) {
             Text("Jumlah slide isi: ${slides.toInt()}")
             Slider(slides, { slides = it }, valueRange = 5f..25f, steps = 19)
-            SwitchLine("Tambah gambar ilustrasi", "3 slide dikasih gambar AI gratis (agak lama, ±1 menit per gambar)", pptImages) { pptImages = it }
+            SwitchLine("Tambah gambar ilustrasi",
+                if (rewindImg) "Sampul + sampai 5 slide dikasih gambar AI (pakai Rewind)" else "Sampul + 2 slide dikasih gambar AI gratis (agak lama, ±1 menit per gambar)", pptImages) { pptImages = it }
         } else {
             Text("Perkiraan panjang: ${pages.toInt()} halaman")
             Slider(pages, { pages = it }, valueRange = 5f..60f, steps = 54)
@@ -217,6 +224,23 @@ private fun Form(toast: (String) -> Unit) {
                 if (it in outputs) { if (outputs.size > 1) outputs.remove(it) } else outputs += it
             }
             if ("pptx" in outputs) SwitchLine("Gambar di PPT", "", pptImages) { pptImages = it }
+            SwitchLine("Cek ulang tiap bab", "AI baca ulang tiap bab kayak dosen: buang klaim/sitasi yang gak didukung, rapihin bahasa. Lebih bagus, tapi 2x lebih lama", review) { review = it }
+        }
+        if (type == DocType.PPT || "pptx" in outputs) {
+            Label("Tampilan PPT")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(deckTheme.isBlank(), { deckTheme = "" }, label = { Text("Otomatis") })
+                DeckTheme.ALL.forEach { th ->
+                    FilterChip(deckTheme == th.name, { deckTheme = th.name }, label = { Text(th.name) }, leadingIcon = {
+                        Row {
+                            Box(Modifier.size(10.dp).background(Color(android.graphics.Color.parseColor("#" + th.accent)), RoundedCornerShape(5.dp)))
+                            Box(Modifier.size(10.dp).background(Color(android.graphics.Color.parseColor("#" + th.accent2)), RoundedCornerShape(5.dp)))
+                        }
+                    })
+                }
+            }
+            Hint("Otomatis = warna dipilihin sesuai topik. Slide-nya campur: poin, kartu, alur/proses, perbandingan, angka, tabel, gambar, plus catatan pembicara.")
+            SwitchLine("Slide agenda", "Daftar isi singkat setelah slide judul", agenda) { agenda = it }
         }
     }
 
@@ -285,7 +309,8 @@ private fun Form(toast: (String) -> Unit) {
             if (topic.isBlank()) { toast("Isi topiknya dulu, ya"); return@Button }
             val m = margins.split("-").mapNotNull { it.toDoubleOrNull() }.takeIf { it.size == 4 } ?: listOf(4.0, 3.0, 3.0, 3.0)
             sp.edit().putInt("pages", pages.toInt()).putInt("slides", slides.toInt()).putString("outputs", outputs.joinToString(","))
-                .putBoolean("pptImages", pptImages).putString("citation", citation).putString("font", font).putInt("size", size)
+                .putBoolean("pptImages", pptImages).putString("deckTheme", deckTheme).putBoolean("agenda", agenda).putBoolean("review", review)
+                .putString("citation", citation).putString("font", font).putInt("size", size)
                 .putFloat("spacing", spacing.toFloat()).putString("margins", margins).putString("subject", subject)
                 .putString("lecturer", lecturer).putString("authors", authors).putString("faculty", faculty)
                 .putString("campus", campus).putString("city", city).apply()
@@ -297,6 +322,7 @@ private fun Form(toast: (String) -> Unit) {
                     pages = pages.toInt(), slides = slides.toInt(), english = english,
                     outputs = if (type == DocType.PPT) setOf("pptx") else outputs.toSet(),
                     pptImages = pptImages, guideline = guide.toList(), useGuidelineFormat = useGuide,
+                    deckTheme = deckTheme, pptAgenda = agenda, review = review,
                 )
             )
         },

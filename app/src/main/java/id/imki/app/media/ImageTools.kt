@@ -52,10 +52,10 @@ object ImageTools {
         val suffix = STYLES[style].orEmpty()
         if (!Imki.prefs.hasCloudKey) return listOf(prompt, suffix).filter { it.isNotBlank() }.joinToString(", ")
         return runCatching {
-            val r = CloudAi(Imki.prefs).ask(
+            val r = CloudAi(Imki.prefs).ask(feature = id.imki.app.Prefs.FEATURE_IMAGE, system =
                 "You write prompts for an image generator. Reply with ONE English prompt only, max 60 words, no quotes, no explanation. " +
                     "Describe subject, setting, composition, lighting and style concretely. Never add text/letters unless asked.",
-                listOf(Msg(fromUser = true, text = "Request: $prompt" + if (suffix.isNotBlank()) "\nStyle: $suffix" else "")),
+                history = listOf(Msg(fromUser = true, text = "Request: $prompt" + if (suffix.isNotBlank()) "\nStyle: $suffix" else "")),
             )
             r.text.trim().trim('"').lines().first { it.isNotBlank() }.take(700)
         }.getOrElse { listOf(prompt, suffix).filter { it.isNotBlank() }.joinToString(", ") }
@@ -65,15 +65,40 @@ object ImageTools {
         onStatus("Nyusun ide gambarnya…")
         val p = enhance(prompt, style)
         val (w, h) = RATIOS[ratio] ?: (768 to 768)
+        return draw(p, w, h, newFile(context, "jpg"), onStatus)
+    }
+
+    /**
+     * Gambar dari prompt Inggris yang udah jadi. Rewind duluan kalau dinyalain buat gambar, kalau gagal
+     * pindah ke layanan gratis. Hasil selalu PNG/JPEG (biar aman dipakai di PPT/video).
+     */
+    fun draw(prompt: String, w: Int, h: Int, out: File, onStatus: (String) -> Unit = {}, seed: Int = (1..999_999).random()): File {
         val prefs = Imki.prefs
-        if (prefs.rewindKey.isNotBlank() && prefs.rewindImages) {
+        if (prefs.rewindFor(id.imki.app.Prefs.FEATURE_IMAGE)) {
             onStatus("Lagi ngegambar pakai Rewind…")
             val big = 1024f / maxOf(w, h)
             val rw = ((w * big).toInt() / 64) * 64; val rh = ((h * big).toInt() / 64) * 64
-            runCatching { return id.imki.app.Rewind.image(prefs.rewindKey, prefs.rewindImageModel, p, rw, rh, newFile(context, "png")) }
-                .onFailure { onStatus("Rewind gagal (${it.message}), pindah ke layanan gratis…") }
+            val tmp = File(out.parentFile, out.nameWithoutExtension + ".rw")
+            runCatching { return normalize(id.imki.app.Rewind.image(prefs.rewindKey, prefs.rewindImageModel, prompt, rw, rh, tmp), out) }
+                .onFailure { tmp.delete(); onStatus("Rewind gagal (${it.message}), pindah ke layanan gratis…") }
         }
         onStatus("Lagi ngegambar…")
-        return ImageGen.generate(p, newFile(context, "jpg"), w, h) { s -> onStatus("Antre layanan gambar gratis… $s dtk") }
+        val s = minOf(1f, 1024f / maxOf(w, h))
+        val tmp = File(out.parentFile, out.nameWithoutExtension + ".dl")
+        ImageGen.generate(prompt, tmp, (w * s).toInt(), (h * s).toInt(), seed) { sec -> onStatus("Antre layanan gambar gratis… $sec dtk") }
+        return normalize(tmp, out)
+    }
+
+    /** Ubah WebP/format lain jadi JPEG (PNG/JPEG dibiarkan). */
+    private fun normalize(src: File, out: File): File {
+        val head = src.inputStream().use { i -> ByteArray(4).also { i.read(it) } }
+        val png = head[0] == 0x89.toByte() && head[1] == 'P'.code.toByte()
+        val jpg = head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte()
+        val target = File(out.parentFile, out.nameWithoutExtension + if (png) ".png" else ".jpg")
+        if (png || jpg) { src.copyTo(target, overwrite = true); src.delete(); return target }
+        val bmp = BitmapFactory.decodeFile(src.path) ?: throw java.io.IOException("Format gambar dari Rewind gak kebaca")
+        target.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        bmp.recycle(); src.delete()
+        return target
     }
 }

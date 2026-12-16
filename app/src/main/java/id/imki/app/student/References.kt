@@ -132,8 +132,9 @@ object RefSearch {
 object Citation {
 
     val STYLES = listOf("APA", "IEEE", "Harvard", "MLA")
-    private val marker = Regex("\\[R(\\d+)](?:\\s*\\[R(\\d+)])*")
-    private val single = Regex("R(\\d+)")
+    // [R1], [R1][R2], [R1, R2], [R1; R3]
+    private val marker = Regex("\\[R\\d+(?:\\s*[,;]\\s*R?\\d+)*](?:\\s*\\[R\\d+(?:\\s*[,;]\\s*R?\\d+)*])*")
+    private val single = Regex("(\\d+)")
 
     private fun surname(full: String): String {
         val p = full.trim().split(Regex("\\s+"))
