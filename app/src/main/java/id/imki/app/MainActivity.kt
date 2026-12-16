@@ -27,12 +27,13 @@ import id.imki.app.ui.SettingsScreen
 import id.imki.app.ui.StudentScreen
 import id.imki.app.ui.ImageScreen
 import id.imki.app.ui.MapsScreen
+import id.imki.app.ui.EditScreen
 import id.imki.app.student.DocType
 import id.imki.app.student.StudentJob
 
 class MainActivity : ComponentActivity(), CommandRouter.Host {
 
-    private enum class Screen { CHAT, SETTINGS, BARCODE, STUDENT, IMAGE, MAPS }
+    private enum class Screen { CHAT, SETTINGS, BARCODE, STUDENT, IMAGE, MAPS, EDIT }
 
     private var screen by mutableStateOf(Screen.CHAT)
     private var barcodeTab by mutableIntStateOf(0)
@@ -41,6 +42,8 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
     private var imageKey by mutableIntStateOf(0)
     private var mapQuery by mutableStateOf<String?>(null)
     private var mapKey by mutableIntStateOf(0)
+    private var editPath by mutableStateOf<String?>(null)
+    private var editKey by mutableIntStateOf(0)
 
     private var pendingGranted: (() -> Unit)? = null
     private var pendingRetryText: String? = null
@@ -89,6 +92,9 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
                         toast = ::toast,
                     )
                     Screen.STUDENT -> StudentScreen(onBack = { screen = Screen.CHAT }, toast = ::toast)
+                    Screen.EDIT -> androidx.compose.runtime.key(editKey) {
+                        EditScreen(0, editPath, onBack = { screen = Screen.CHAT }, onSendTo = { p, t -> openImage(t, p) }, toast = ::toast)
+                    }
                     Screen.MAPS -> androidx.compose.runtime.key(mapKey) {
                         MapsScreen(mapQuery, onBack = { screen = Screen.CHAT },
                             onLocationPermission = { then ->
@@ -150,8 +156,10 @@ class MainActivity : ComponentActivity(), CommandRouter.Host {
             "student" -> screen = Screen.STUDENT
             "image" -> openImage(0, null)
             "maps" -> { mapQuery = null; mapKey++; screen = Screen.MAPS }
-            "edit" -> toast("Fitur ini lagi dibangun, nanti masuk lewat update otomatis")
-            else -> if (a.startsWith("maps:")) {
+            "edit" -> { editPath = null; editKey++; screen = Screen.EDIT }
+            else -> if (a.startsWith("edit:photo:")) {
+                editPath = a.removePrefix("edit:photo:"); editKey++; screen = Screen.EDIT
+            } else if (a.startsWith("maps:")) {
                 mapQuery = a.removePrefix("maps:"); mapKey++; screen = Screen.MAPS
             } else if (a.startsWith("image:")) {
                 val parts = a.split(":", limit = 3)

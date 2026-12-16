@@ -323,6 +323,8 @@ object Imki {
         data class Gen(val prompt: String) : MediaIntent()
         data class RemoveBg(val path: String) : MediaIntent()
         data class RemoveObject(val path: String) : MediaIntent()
+        data class Edit(val path: String, val edit: id.imki.app.media.PhotoEdit) : MediaIntent()
+        data class OpenEditor(val path: String) : MediaIntent()
     }
 
     private val genRe = Regex(
@@ -338,6 +340,9 @@ object Imki {
         if (img != null) {
             if (bgRe.containsMatchIn(t)) return MediaIntent.RemoveBg(img.path)
             if (objRe.containsMatchIn(t)) return MediaIntent.RemoveObject(img.path)
+            val editWord = Regex("(edit|ubah|jadiin|jadikan|bikin|buat|ganti|kasih|tambah|putar|puter|rotate|flip|crop|potong)", RegexOption.IGNORE_CASE).containsMatchIn(t)
+            if (editWord) id.imki.app.media.PhotoOps.fromText(t)?.let { return MediaIntent.Edit(img.path, it) }
+            if (Regex("^(tolong )?(edit|crop|potong|kasih teks|tambah(in)? teks)", RegexOption.IGNORE_CASE).containsMatchIn(t.trim())) return MediaIntent.OpenEditor(img.path)
             return null
         }
         if (att.isNotEmpty()) return null
@@ -367,6 +372,22 @@ object Imki {
                             val f = id.imki.app.media.ImageTools.save(app, out, png = true)
                             "Udah aku hapus background-nya (PNG transparan). Kalau tepinya kurang rapi, buka menu Gambar > Hapus background buat dirapiin pakai kuas." to
                                 Attachment("image", f.absolutePath, f.name, "image/png")
+                        }
+                        is MediaIntent.Edit -> {
+                            status.value = "Lagi ngedit fotonya…"
+                            val bmp = id.imki.app.media.ImageTools.load(mi.path, 3000) ?: throw IllegalStateException("Fotonya gak kebaca")
+                            var ed = mi.edit
+                            if (ed.squareCrop) {
+                                val o = id.imki.app.media.PhotoOps.oriented(bmp, ed)
+                                ed = ed.copy(crop = id.imki.app.media.PhotoOps.centerSquare(o.width, o.height))
+                            }
+                            val f = id.imki.app.media.ImageTools.save(app, id.imki.app.media.PhotoOps.render(bmp, ed), png = false)
+                            "Udah jadi, ${prefs.userCall}! Mau diatur lebih detail? Buka menu Edit di bola IMKI." to
+                                Attachment("image", f.absolutePath, f.name, "image/jpeg")
+                        }
+                        is MediaIntent.OpenEditor -> {
+                            withContext(Dispatchers.Main) { handleUiAction("edit:photo:" + mi.path) }
+                            "Aku buka editor fotonya ya." to null
                         }
                         is MediaIntent.RemoveObject -> {
                             withContext(Dispatchers.Main) { handleUiAction("image:object:" + mi.path) }
